@@ -1,0 +1,9 @@
+# ByteTrack settings for LabGuard (based on Ultralytics defaults).
+# track_buffer raised 30 -> 60 so people briefly hidden behind benches keep their ID.
+tracker_type: bytetrack
+track_high_thresh: 0.25
+track_low_thresh: 0.1
+new_track_thresh: 0.30
+track_buffer: 60
+match_thresh: 0.8
+fuse_score: True

@@ -1,0 +1,164 @@
+import numpy as np
+
+from labguard.config import AppConfig, load_config, normalize_class_name
+from labguard.pipeline import LabGuardPipeline
+from labguard.reasoning.rules import RULE_REGISTRY, SceneContext, build_rules
+from labguard.reasoning.temporal import EngineEventKind
+from labguard.types import HEAD, Detection
+
+from conftest import make_person, upright_keypoints
+
+
+class FakePersons:
+    def __init__(self):
+        self.next = []
+
+    def track(self, frame):
+        return self.next
+
+
+class FakeItems:
+    def __init__(self, classes):
+        self._classes = frozenset(classes)
+        self.next = []
+
+    @property
+    def canonical_classes(self):
+        return self._classes
+
+    def detect(self, frame, person_boxes=None):
+        return self.next
+
+
+def test_all_nine_rules_registered():
+    assert len(RULE_REGISTRY) == 9
+
+
+def test_default_config_loads_and_maps_names():
+    cfg = load_config()
+    assert set(cfg.rules) == set(RULE_REGISTRY)
+    assert cfg.class_map("ppe")[normalize_class_name("NO-Goggles")] == "no_goggles"
+    assert cfg.class_map("coco")["cell phone"] == "phone"
+
+
+def test_ppe_rules_disabled_without_ppe_model():
+    cfg = load_config()
+    rules = build_rules(cfg.rules, frozenset({"phone", "cup_bottle", "food"}))
+    ids = {r.rule_id for r in rules}
+    assert "V1_no_goggles" not in ids and "V7_phone_hazard" in ids and "V8_fall" in ids
+
+
+def _pipeline(zones, classes=("goggles", "no_goggles", "phone", "cup_bottle", "food")):
+    cfg = load_config()
+    persons, items = FakePersons(), FakeItems(classes)
+    pl = LabGuardPipeline(cfg, persons, [items], zones=zones)
+    pl.after_hours_mode = "off"
+    return pl, persons, items
+
+
+def run_frames(pl, persons, items, make, seconds, fps=10, start=0.0):
+    events, ts = [], start
+    for _ in range(int(seconds * fps)):
+        persons.next, items.next = make()
+        res = pl.process_observations(persons.next, items.next, ts)
+        events += res.engine_events
+        ts += 1 / fps
+    return events, ts
+
+
+def test_restricted_zone_end_to_end(zones):
+    pl, persons, items = _pipeline(zones)
+    def inside():
+        p = make_person(7, (1600, 300, 1800, 900))
+        # goggles on, so only the zone rule should fire
+        return [p], [Detection("goggles", 0.9, (1680, 320, 1720, 345))]
+    events, _ = run_frames(pl, persons, items, inside, 3)
+    confirmed = [e.event for e in events if e.kind is EngineEventKind.CONFIRMED]
+    assert [e.rule_id for e in confirmed] == ["V4_restricted_zone"]
+    assert "Cabinet" in confirmed[0].detail
+    assert "Z1" in confirmed[0].zone_ids
+
+
+def test_missing_goggles_then_put_on(zones):
+    pl, persons, items = _pipeline(zones)
+    no_g = lambda: ([make_person(3, (1000, 100, 1200, 700))], [])  # head visible, no goggles
+    events, ts = run_frames(pl, persons, items, no_g, 4)
+    assert [e.event.rule_id for e in events if e.kind is EngineEventKind.CONFIRMED] == ["V1_no_goggles"]
+
+    def with_g():
+        p = make_person(3, (1000, 100, 1200, 700))
+        return [p], [Detection("goggles", 0.85, (1080, 120, 1120, 145))]
+    events, _ = run_frames(pl, persons, items, with_g, 4, start=ts)
+    resolved = [e for e in events if e.kind is EngineEventKind.RESOLVED]
+    assert len(resolved) == 1 and resolved[0].event.end_reason == "compliant"
+
+
+def test_session_mode_off_disables_goggles(zones):
+    pl, persons, items = _pipeline(zones)
+    pl.practical_session = False
+    events, _ = run_frames(pl, persons, items, lambda: ([make_person(3, (1000, 100, 1200, 700))], []), 6)
+    assert not [e for e in events if e.event.rule_id == "V1_no_goggles"]
+
+
+def test_phone_only_counts_at_hazard_zone(zones):
+    pl, persons, items = _pipeline(zones)
+
+    def phone_at(box):
+        def make():
+            p = make_person(5, box)
+            wx, wy = upright_keypoints(box)[9]
+            return [p], [Detection("phone", 0.8, (wx - 8, wy - 8, wx + 8, wy + 8)),
+                         Detection("goggles", 0.9, (0, 0, 1, 1))]
+        return make
+
+    away, _ = run_frames(pl, persons, items, phone_at((1000, 100, 1200, 500)), 5)  # feet at y=500, not hazard
+    assert not [e for e in away if e.event.rule_id == "V7_phone_hazard"]
+    near, _ = run_frames(pl, persons, items, phone_at((300, 300, 500, 900)), 5, start=10)
+    assert [e.event.rule_id for e in near if e.kind is EngineEventKind.CONFIRMED
+            and e.event.rule_id == "V7_phone_hazard"] == ["V7_phone_hazard"]
+
+
+def test_fall_detection_is_critical(zones):
+    pl, persons, items = _pipeline(zones, classes=())
+    def lying():
+        upright = upright_keypoints((0, 0, 200, 600))
+        kps = np.stack([upright[:, 1] + 900, upright[:, 0] + 700], axis=1).astype(np.float32)
+        return [make_person(9, (900, 700, 1500, 900), kps=kps)], []
+    events, _ = run_frames(pl, persons, items, lying, 3)
+    falls = [e.event for e in events if e.event.rule_id == "V8_fall"]
+    assert falls and falls[0].level == "CRITICAL"
+
+
+def test_running_detected_walking_not(zones):
+    pl, persons, items = _pipeline(zones, classes=())
+    state = {"x": 1000.0}
+
+    def mover(step):
+        def make():
+            state["x"] += step
+            x = state["x"]
+            return [make_person(4, (x, 100, x + 150, 550))], []
+        return make
+
+    walk, ts = run_frames(pl, persons, items, mover(30), 4)  # 300 px/s / 450 px = 0.67 bh/s
+    assert not [e for e in walk if e.event.rule_id == "V9_running"]
+    run_, _ = run_frames(pl, persons, items, mover(-110), 3, start=ts)  # 1100 px/s = 2.4 bh/s
+    assert [e.event.rule_id for e in run_ if e.kind is EngineEventKind.CONFIRMED] == ["V9_running"]
+
+
+def test_lone_worker_after_hours(zones):
+    pl, persons, items = _pipeline(zones, classes=())
+    pl.after_hours_mode = "on"
+    events, _ = run_frames(pl, persons, items, lambda: ([make_person(1, (1000, 100, 1200, 700))], []), 61)
+    assert [e.event.rule_id for e in events if e.kind is EngineEventKind.CONFIRMED] == ["V5_lone_worker"]
+
+
+def test_drinking_from_bottle_at_face(zones):
+    pl, persons, items = _pipeline(zones)
+    def drinking():
+        p = make_person(2, (1000, 100, 1200, 700))
+        # bottle overlapping the face
+        return [p], [Detection("cup_bottle", 0.7, (1090, 130, 1115, 175)),
+                     Detection("goggles", 0.9, (1080, 120, 1120, 140))]
+    events, _ = run_frames(pl, persons, items, drinking, 4)
+    assert "V6_eat_drink" in [e.event.rule_id for e in events if e.kind is EngineEventKind.CONFIRMED]

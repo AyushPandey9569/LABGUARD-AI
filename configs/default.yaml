@@ -1,0 +1,114 @@
+# LabGuard AI - main configuration.
+# Tuned for: RTX 4050 laptop GPU, single webcam, benches ~5 m from the camera.
+
+source:
+  type: webcam                 # webcam | file | rtsp
+  uri: 0                       # webcam index, file path, or rtsp:// URL
+  width: 1920                  # 1080p: at 5 m a head is ~50 px tall; 720p is too small for goggles
+  height: 1080
+  process_every_n_frames: 1    # 4050 handles every frame; raise to 2 on CPU
+  reconnect_seconds: 5
+
+device: auto                   # auto | cpu | cuda:0
+half_precision: true           # FP16 on GPU (ignored on CPU)
+
+models:
+  pose:                        # finds + tracks people and gives 17 COCO keypoints
+    weights: yolo11s-pose.pt
+    imgsz: 960
+    conf: 0.35
+    keypoint_conf: 0.50        # keypoints below this count as "not visible"
+  objects:                     # pretrained COCO model: phone, cup/bottle, food
+    weights: yolo11s.pt
+    imgsz: 960
+    conf: 0.30
+    class_map: coco
+  ppe:                         # your fine-tuned PPE model (see training/train.py); null disables V1-V3
+    weights: null              # e.g. models/labguard_ppe.pt
+    imgsz: 640
+    conf: 0.30
+    class_map: ppe
+    mode: crops                # crops = run on each person crop (much better at 5 m) | full = whole frame
+    crop_padding: 0.15
+
+tracking:
+  tracker: configs/bytetrack_labguard.yaml
+
+association:
+  min_overlap: 0.30            # detection must overlap a body region by this fraction of the smaller box
+
+temporal:                      # global defaults; per-rule overrides in rules.yaml
+  window_frames: 15            # N  (~0.5-1 s of frames)
+  min_positive_frames: 10      # K  (67 %)
+  t_confirm_s: 2.0
+  t_clear_s: 3.0
+  t_cooldown_s: 60.0
+  t_grace_s: 2.0               # keep state while a track is briefly lost (occlusion)
+  t_unobservable_s: 15.0       # resolve an active event if it cannot be observed this long
+
+risk:
+  t_saturate_s: 60
+  hazard_zone_multiplier: 1.5
+  repeat_step: 0.25
+  repeat_cap: 4
+  repeat_window_s: 3600
+  bands: { medium: 25, high: 50, critical: 75 }
+
+context:
+  practical_session_mode: true # toggled live with the "p" key / dashboard
+  after_hours:
+    mode: auto                 # auto (use schedule) | on | off
+    start: "19:00"
+    end: "07:00"
+
+zones_file: configs/zones.json
+rules_file: configs/rules.yaml
+
+evidence:
+  dir: data/evidence
+  clip_pre_s: 5
+  clip_post_s: 5
+
+privacy:
+  blur_faces: true
+  retention_days: 30
+
+storage:
+  db_path: data/labguard.db
+
+# Class maps: model class name (case/space/dash-insensitive) -> canonical LabGuard class.
+# Edit the "ppe" map so it matches the class names of the dataset you train on.
+class_maps:
+  coco:
+    cell phone: phone
+    cup: cup_bottle
+    bottle: cup_bottle
+    wine glass: cup_bottle
+    banana: food
+    apple: food
+    sandwich: food
+    orange: food
+    hot dog: food
+    pizza: food
+    donut: food
+    cake: food
+  ppe:
+    goggles: goggles
+    safety goggles: goggles
+    safety glasses: goggles
+    eye protection: goggles
+    no goggles: no_goggles
+    no safety goggles: no_goggles
+    no eye protection: no_goggles
+    without goggles: no_goggles
+    lab coat: lab_coat
+    labcoat: lab_coat
+    no lab coat: no_lab_coat
+    no labcoat: no_lab_coat
+    without lab coat: no_lab_coat
+    gloves: gloves
+    glove: gloves
+    no gloves: no_gloves
+    no glove: no_gloves
+    bare hand: no_gloves
+    bare hands: no_gloves

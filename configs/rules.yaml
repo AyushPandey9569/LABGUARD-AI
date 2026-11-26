@@ -1,0 +1,69 @@
+# Violation rules. Any key from `temporal:` in default.yaml can be overridden per rule.
+# severity: 0-1 weight used by the risk scorer.
+# absence_as_violation: treat "body part visible but no PPE detected" as a violation.
+#   true  = safety-conservative (more alerts); false = only explicit no_X detections count.
+
+V1_no_goggles:
+  enabled: true
+  severity: 0.7
+  t_confirm_s: 3
+  requires: practical_session_mode
+  absence_as_violation: true
+
+V2_no_lab_coat:
+  enabled: true
+  severity: 0.5
+  t_confirm_s: 5               # coat detection flickers when people turn
+  requires: practical_session_mode
+  absence_as_violation: true
+
+V3_no_gloves:
+  enabled: true
+  severity: 0.6
+  t_confirm_s: 3
+  absence_as_violation: false  # gloves are tiny at 5 m; only trust explicit no_gloves
+  # gated internally: only checked when a wrist is inside a `hazard` zone
+
+V4_restricted_zone:
+  enabled: true
+  severity: 0.8
+  t_confirm_s: 1
+  window_frames: 8
+  min_positive_frames: 6
+
+V5_lone_worker:
+  enabled: true
+  severity: 0.5
+  t_confirm_s: 60
+  requires: after_hours
+
+V6_eat_drink:
+  enabled: true
+  severity: 0.6
+  t_confirm_s: 2
+  hand_mouth_ratio: 0.6        # wrist-to-nose distance / body scale
+
+V7_phone_hazard:
+  enabled: true
+  severity: 0.4
+  t_confirm_s: 3
+  # gated internally: only when the person is inside a `hazard` zone
+
+V8_fall:
+  enabled: true
+  severity: 1.0
+  t_confirm_s: 2
+  t_clear_s: 10
+  torso_angle_deg: 60
+  aspect_ratio: 1.2
+  fallback_aspect_ratio: 1.5   # used when torso keypoints are not visible
+  force_level: CRITICAL
+
+V9_running:
+  enabled: true
+  severity: 0.4
+  t_confirm_s: 1
+  window_frames: 10
+  min_positive_frames: 6
+  speed_body_heights_per_s: 1.5
+  speed_window_s: 0.5
