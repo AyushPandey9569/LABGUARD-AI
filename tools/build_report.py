@@ -31,8 +31,118 @@ from reportlab.platypus import (Image, KeepTogether, PageBreak, Paragraph, Simpl
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "outputs" / "report"
-DATA = json.loads((OUT / "data.json").read_text())
 sys.path.insert(0, str(ROOT))
+
+
+VERSION_PROBE = r"""
+import json, platform, importlib.metadata as md
+def v(p):
+    try: return md.version(p)
+    except md.PackageNotFoundError: return "-"
+out = {"python": platform.python_version()}
+out.update({k: v(p) for k, p in (("ultralytics", "ultralytics"), ("opencv", "opencv-python"), ("numpy", "numpy"),
+            ("pandas", "pandas"), ("streamlit", "streamlit"), ("plotly", "plotly"), ("matplotlib", "matplotlib"),
+            ("psutil", "psutil"))})
+try:
+    import torch
+    out.update(torch=torch.__version__, cuda=torch.version.cuda,
+               gpu=torch.cuda.get_device_name(0) if torch.cuda.is_available() else "no CUDA GPU")
+except ImportError:
+    out.update(torch="-", cuda="-", gpu="unknown")
+print(json.dumps(out))
+"""
+
+
+def app_python() -> str:
+    """The interpreter that runs the LabGuard app (has Streamlit) - versions and tests are taken from it,
+    whichever Python is used to build the report."""
+    import shutil
+    import subprocess
+
+    candidates = [sys.executable]
+    if shutil.which("py"):
+        listing = subprocess.run(["py", "-0p"], capture_output=True, text=True).stdout
+        candidates += [ln.split()[-1] for ln in listing.splitlines() if ln.strip().endswith(".exe")]
+    for exe in dict.fromkeys(candidates):
+        ok = subprocess.run([exe, "-c", "import streamlit"], capture_output=True).returncode == 0
+        if ok:
+            return exe
+    return sys.executable
+
+
+def collect_data() -> dict:
+    """Gather everything the report shows, fresh on every run (versions, metrics, database, logs, code)."""
+    import csv
+    import platform
+    import re
+    import sqlite3
+
+    import psutil
+
+    out: dict = {}
+    import subprocess
+
+    exe = app_python()
+    probe = subprocess.run([exe, "-c", VERSION_PROBE], capture_output=True, text=True, timeout=120)
+    out["versions"] = json.loads(probe.stdout.strip().splitlines()[-1]) if probe.returncode == 0 else {}
+    out["versions"].update(os=platform.platform(), ram_gb=round(psutil.virtual_memory().total / 1e9, 1))
+    det = ROOT / "outputs" / "eval" / "detection.csv"
+    out["detection"] = list(csv.DictReader(open(det))) if det.exists() else []
+    runs = [r for r in (ROOT / "runs").rglob("results.csv") if r.parent.name.startswith("labguard_ppe")]
+    run = max(runs, key=lambda r: r.stat().st_mtime) if runs else None
+    out["training"] = [{k.strip(): v for k, v in r.items()} for r in csv.DictReader(open(run))] if run else []
+    stats = ROOT / "data" / "datasets" / "labguard_ppe" / "stats.json"
+    out["dataset"] = json.loads(stats.read_text()) if stats.exists() else {"images": {}, "boxes": {}}
+    db = ROOT / "data" / "labguard.db"
+    out["sessions"], out["events"], out["system_events"] = [], [], []
+    if db.exists():
+        c = sqlite3.connect(db)
+        c.row_factory = sqlite3.Row
+        out["sessions"] = [dict(r) for r in c.execute(
+            "SELECT id, start_ts, end_ts, source, person_seconds, frames FROM sessions")]
+        out["events"] = [dict(r) for r in c.execute(
+            "SELECT id, session_id, rule_id, label, track_id, start_ts, confirm_ts, end_ts, status, peak_score, "
+            "peak_level, mean_conf, reopen_count, zone_ids FROM events")]
+        try:
+            out["system_events"] = [dict(r) for r in c.execute(
+                "SELECT ts, kind, severity, message FROM system_events ORDER BY ts")]
+        except sqlite3.OperationalError:
+            pass
+    timings = []
+    for log in (ROOT / "data" / "logs").glob("monitor*.log") if (ROOT / "data" / "logs").exists() else []:
+        text = log.read_text(errors="ignore")
+        timings += re.findall(r"fps=([\d.]+) timings\(ms\)=\{'pose_track': ([\d.]+), 'detect': ([\d.]+), "
+                              r"'reason': ([\d.]+)\}", text)
+    out["timings"] = [[float(x) for x in t] for t in timings]
+    loc, files = collections.Counter(), collections.Counter()
+    for f in ROOT.rglob("*.py"):
+        rel = f.relative_to(ROOT).parts
+        if any(x in rel for x in ("data", "runs", ".venv", "__pycache__", "outputs")):
+            continue
+        top = rel[0] if len(rel) > 1 else "root"
+        if top == "labguard" and len(rel) > 2:
+            top = "labguard/" + rel[1]
+        loc[top] += sum(1 for ln in f.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.strip())
+        files[top] += 1
+    out["loc"], out["files"] = dict(loc), dict(files)
+    tests = 0
+    try:  # the real number pytest runs (includes parametrised cases)
+        res = subprocess.run([exe, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"],
+                             cwd=ROOT, capture_output=True, text=True, timeout=120)
+        m = re.search(r"(\d+) tests? collected", res.stdout)
+        tests = int(m.group(1)) if m else 0
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if not tests:  # pytest not available in this Python: count test functions instead
+        for f in (ROOT / "tests").glob("test_*.py"):
+            tests += len(re.findall(r"^def test_", f.read_text(encoding="utf-8"), flags=re.M))
+    out["tests"] = tests
+    OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / "data.json").write_text(json.dumps(out, indent=1, default=str))
+    return out
+
+
+DATA: dict = {}
 
 NAVY, BLUE, LIGHT, MUTED = colors.HexColor("#0b1324"), colors.HexColor("#2563eb"), colors.HexColor("#eef3fb"), \
     colors.HexColor("#64748b")
@@ -432,6 +542,11 @@ def cover(story, k):
 # ------------------------------------------------------------------ build
 def main() -> None:
     from labguard.reports import analytics as an
+
+    DATA.update(collect_data())
+    if not DATA["detection"] or not DATA["training"]:
+        sys.exit("Model evaluation or training results are missing: run training/train.py and "
+                 "evaluation/detection_eval.py first.")
 
     sessions = DATA["sessions"]
     sim_ids = {s["id"] for s in sessions if "simulated" in (s["source"] or "")}

@@ -12,3 +12,4 @@ plotly>=5.24                       # interactive facility map
 streamlit-image-coordinates>=0.4   # click-to-draw zones
 # Dataset tools (training/download_datasets.py)
 kagglehub>=0.3
+reportlab>=4.2                     # PDF technical report (tools/build_report.py)
