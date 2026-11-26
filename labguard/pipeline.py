@@ -50,6 +50,14 @@ class FrameResult:
     timings_ms: dict[str, float] = field(default_factory=dict)
 
 
+ABLATION_MODES = {
+    "A": "Frame-by-frame detection (alert on every positive frame)",
+    "B": "+ Tracking (a track's positive frames merged into one event)",
+    "C": "+ Temporal reasoning (K-of-N confirmation, hysteresis, cooldown, occlusion grace)",
+    "D": "+ Context rules (session mode, schedule, hazard-zone requirements) = full LabGuard",
+}
+
+
 def _parse_hhmm(s: str) -> dtime:
     h, m = str(s).split(":")
     return dtime(int(h), int(m))
@@ -63,7 +71,15 @@ class LabGuardPipeline:
         item_sources: list[ItemSource],
         zones: ZoneManager | None = None,
         frame_by_frame: bool = False,
+        mode: str = "D",
     ) -> None:
+        """``mode`` selects the ablation variant (see ABLATION_MODES); D is the full system."""
+        if frame_by_frame:
+            mode = "A"
+        if mode not in ABLATION_MODES:
+            raise ValueError(f"mode must be one of {list(ABLATION_MODES)}")
+        self.mode = mode
+        self.context_enabled = mode == "D"
         self.cfg = cfg
         self.person_source = person_source
         self.item_sources = item_sources
@@ -76,8 +92,13 @@ class LabGuardPipeline:
         log.info("Active rules: %s", [r.rule_id for r in self.rules])
 
         global_t = cfg.get("temporal", {}) or {}
-        if frame_by_frame:  # ablation baseline
+        if mode == "A":  # every positive frame is its own alert
             params = {r.rule_id: TemporalParams.frame_by_frame() for r in self.rules}
+        elif mode == "B":  # tracking only: merge a track's positive frames, no confirmation/hysteresis
+            unobs = float(global_t.get("t_unobservable_s", 15.0))
+            params = {r.rule_id: TemporalParams(window_frames=1, min_positive_frames=1, t_confirm_s=0.0,
+                                                t_clear_s=1.0, t_cooldown_s=0.0, t_grace_s=2.0,
+                                                t_unobservable_s=unobs) for r in self.rules}
         else:
             params = {r.rule_id: TemporalParams.from_config(global_t, cfg.rules.get(r.rule_id)) for r in self.rules}
         self.engine = TemporalReasoningEngine(params, TemporalParams.from_config(global_t))
@@ -148,7 +169,8 @@ class LabGuardPipeline:
             )
         unassigned = associate(persons, detections, self.min_overlap)
 
-        scene = SceneContext(ts, persons, self.zones, self.practical_session, self.is_after_hours())
+        scene = SceneContext(ts, persons, self.zones, self.practical_session, self.is_after_hours(),
+                             context_enabled=self.context_enabled)
         events: list[EngineEvent] = []
         for rule in self.rules:
             if rule.scope == "scene":
@@ -189,7 +211,13 @@ class LabGuardPipeline:
         return next((r.label for r in self.rules if r.rule_id == rule_id), rule_id)
 
 
-def build_pipeline(cfg: AppConfig, frame_by_frame: bool = False) -> LabGuardPipeline:
+def build_models(cfg: AppConfig) -> tuple[PersonSource, list[ItemSource]]:
+    """Load the pose tracker and item detectors (shared by the live monitor and evaluation)."""
+    pl = build_pipeline(cfg)
+    return pl.person_source, pl.item_sources
+
+
+def build_pipeline(cfg: AppConfig, frame_by_frame: bool = False, mode: str = "D") -> LabGuardPipeline:
     """Create the pipeline with real YOLO models (needs ultralytics + weights)."""
     from labguard.detection.models import ObjectDetector, PoseTracker, resolve_device
 
@@ -229,4 +257,4 @@ def build_pipeline(cfg: AppConfig, frame_by_frame: bool = False) -> LabGuardPipe
                 crop_padding=float(m.get("crop_padding", 0.15)),
             )
         )
-    return LabGuardPipeline(cfg, pose, items, frame_by_frame=frame_by_frame)
+    return LabGuardPipeline(cfg, pose, items, frame_by_frame=frame_by_frame, mode=mode)

@@ -46,16 +46,57 @@ Live keys: `q` quit, `p` toggle practical-session mode, `z` zones, `k` skeleton.
 
 Rules whose classes no detector provides are disabled automatically, with a log warning.
 
-## Adding the PPE model
+## Training the PPE model
 
-1. Download a lab-safety PPE dataset in YOLO format (goggles / lab coat / gloves plus "no_" classes)
-   into `data/datasets/<name>/`.
-2. `python training/train.py --data data/datasets/<name>/data.yaml`
-3. Set `models.ppe.weights` in `configs/default.yaml`, and check that every class name printed by
-   the script maps to a LabGuard class (edit `class_maps.ppe` if not).
+```powershell
+python training/download_datasets.py construction sh17   # + roboflow if ROBOFLOW_API_KEY is in .env
+python training/build_dataset.py                         # merge -> data/datasets/labguard_ppe (see DATASET_CARD.md)
+python training/train.py                                 # YOLO11s fine-tune -> models/labguard_ppe.pt
+```
+
+Sources: Ultralytics Construction-PPE (CC BY 4.0), SH17 (CC BY-NC-SA 4.0, research/education only)
+and optionally Roboflow Universe lab-PPE projects. All are mapped to six classes: goggles, no_goggles,
+gloves, no_gloves, lab_coat, no_lab_coat. SH17's missing-PPE labels are derived from its face, hand
+and person boxes. Then set `models.ppe.weights: models/labguard_ppe.pt` in `configs/default.yaml`.
 
 `models.ppe.mode: crops` runs the PPE model on each person crop, which makes small items like
 goggles at 5 m roughly 4x larger in the model's input.
+
+## Evaluation (Phase 6)
+
+1. Record scenario clips with the laptop webcam. Press `r` to start/stop, and keys `1`-`9` to mark when
+   violation V1-V9 starts and ends, which writes `data/clips/ground_truth.csv` for you:
+   ```powershell
+   python tools/record_clips.py --scenario goggles_removed
+   python tools/record_clips.py --scenario compliant_work        # no violations: measures false alarms
+   python tools/record_clips.py --scenario lone_worker --after-hours
+   ```
+2. Run the evaluations; results go to `outputs/eval/`:
+   ```powershell
+   python evaluation/ablation.py          # event P/R/F1, false alarms/h, latency for variants A-D
+   python evaluation/detection_eval.py    # per-class PPE detection P/R/mAP
+   python evaluation/benchmark_fps.py     # FPS, per-stage ms, GPU/CPU/RAM on GPU and CPU
+   ```
+
+Ablation variants: **A** frame-by-frame, **B** + tracking, **C** + temporal reasoning,
+**D** + context rules (full system). The models run once per clip and all variants replay the same
+cached detections, so any difference comes only from the reasoning layer.
+
+Suggested clip set for the laptop webcam (stand 1.5-3 m away so your whole body is in view for falls
+and running):
+
+| Scenario | Rule | Clips | What to do |
+|---|---|---|---|
+| compliant_work | none | 4 x 2 min | work normally, wearing PPE |
+| goggles_removed | V1 | 3 | take goggles off for ~15 s, put them back |
+| no_coat | V2 | 2 | start without a coat, put one on |
+| gloves_hazard | V3 | 3 | bare hands at a hazard zone, then at a normal desk |
+| restricted_entry | V4 | 3 | walk past, then into, a restricted zone |
+| lone_worker | V5 | 1 | alone, `--after-hours` |
+| drinking | V6 | 3 | drink from a bottle; also scratch your face (hard negative) |
+| phone_hazard | V7 | 2 | phone at the hazard zone vs. away from it |
+| fall | V8 | 3 | lie down on a mat; also bend to pick something up (hard negative) |
+| running | V9 | 2 | run vs. walk briskly |
 
 ## Layout
 
@@ -71,8 +112,10 @@ labguard/
   scoring/         risk score 0-100 and level
   visualization/   live overlay
   pipeline.py      per-frame orchestration
-tools/draw_zones.py
-training/train.py
+tools/             draw_zones.py, record_clips.py, demo_data.py
+training/          download_datasets.py, build_dataset.py, train.py
+evaluation/        ablation.py, event_eval.py, cache.py, detection_eval.py, benchmark_fps.py
+dashboard/app.py
 tests/
 main.py
 ```

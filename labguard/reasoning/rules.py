@@ -42,6 +42,9 @@ class SceneContext:
     zones: ZoneManager
     practical_session: bool
     after_hours: bool
+    # Ablation switch: False ignores context (session mode, schedule, hazard-zone requirements),
+    # so every rule applies everywhere, all the time.
+    context_enabled: bool = True
 
     def zone_name(self, zone_id: str) -> str:
         z = self.zones.by_id(zone_id)
@@ -75,6 +78,8 @@ class Rule(ABC):
         return not self.required_any or bool(self.required_any & available_classes)
 
     def gate_open(self, scene: SceneContext) -> bool:
+        if not scene.context_enabled:
+            return True
         requires = self.params.get("requires")
         if requires == "practical_session_mode":
             return scene.practical_session
@@ -152,12 +157,12 @@ class NoGloves(Rule):
     def check(self, person: PersonObservation, scene: SceneContext) -> Signal:
         # Context: gloves are only required when a hand is inside a hazard zone.
         hazard = scene.zones_of_type(person.hand_zones, "hazard")
-        if not hazard:
+        if not hazard and scene.context_enabled:
             return COMPLIANT
         hands = tuple(h for h in HANDS if h in person.regions)
         sig = _ppe_signal(person, hands, "gloves", "no_gloves", bool(hands),
                           bool(self.params.get("absence_as_violation", False)), "Gloves")
-        if sig.positive:
+        if sig.positive and hazard:
             names = ", ".join(sorted(scene.zone_name(z) for z in hazard))
             return Signal(True, sig.confidence, f"{sig.detail} at {names}")
         return sig
@@ -228,12 +233,12 @@ class PhoneAtHazard(Rule):
 
     def check(self, person: PersonObservation, scene: SceneContext) -> Signal:
         hazard = scene.zones_of_type(person.zones | person.hand_zones, "hazard")
-        if not hazard:
+        if not hazard and scene.context_enabled:
             return COMPLIANT
         conf = person.best("phone")
         if conf > 0:
-            names = ", ".join(sorted(scene.zone_name(z) for z in hazard))
-            return Signal(True, conf, f"Phone in use at {names}")
+            where = f" at {', '.join(sorted(scene.zone_name(z) for z in hazard))}" if hazard else ""
+            return Signal(True, conf, f"Phone in use{where}")
         return COMPLIANT
 
 

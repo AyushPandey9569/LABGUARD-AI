@@ -23,9 +23,9 @@ from labguard.config import load_config, normalize_class_name  # noqa: E402
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--data", required=True, help="path to the dataset data.yaml")
+    ap.add_argument("--data", default="data/datasets/labguard_ppe/data.yaml", help="dataset data.yaml")
     ap.add_argument("--model", default="yolo11s.pt")
-    ap.add_argument("--epochs", type=int, default=80)
+    ap.add_argument("--epochs", type=int, default=60)
     ap.add_argument("--imgsz", type=int, default=640)
     ap.add_argument("--batch", type=int, default=16)
     ap.add_argument("--name", default="labguard_ppe")
@@ -61,8 +61,8 @@ def main() -> None:
     shutil.copy(best, out)
     print(f"\nBest weights: {best}\nCopied to:    {out}")
 
-    metrics = YOLO(str(out)).val(data=args.data, imgsz=args.imgsz, split="test", plots=True)
-    print(f"Test mAP@0.5 = {metrics.box.map50:.3f}   mAP@0.5:0.95 = {metrics.box.map:.3f}")
+    metrics = YOLO(str(out)).val(data=args.data, imgsz=args.imgsz, split="val", plots=True)
+    print(f"Val mAP@0.5 = {metrics.box.map50:.3f}   mAP@0.5:0.95 = {metrics.box.map:.3f}")
 
     cmap = load_config().class_map("ppe")
     names = YOLO(str(out)).names
