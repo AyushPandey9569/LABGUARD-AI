@@ -63,6 +63,7 @@ class IncidentManager:
         recorder: EvidenceRecorder | None = None,
         notifier: Notifier | None = None,
         live: LiveState | None = None,
+        close_dangling: bool = True,
     ) -> None:
         self.cfg = cfg
         self.pipeline = pipeline
@@ -80,10 +81,14 @@ class IncidentManager:
         self.labels = {r.rule_id: r.label for r in pipeline.rules}
 
         self._apply_retention()
-        dangling = self.store.close_dangling()
+        # Events left open by a crashed run. Off for tools running beside a live monitor (demo data),
+        # which would otherwise close the monitor's genuinely active incidents.
+        dangling = self.store.close_dangling() if close_dangling else 0
         if dangling:
             log.info("Closed %d events left open by a previous run", dangling)
-        self.session_id = self.store.start_session(source_desc, config_hash(cfg), frame_by_frame)
+        # File/simulated sources carry their own clock (ts_offset); live sessions use the wall clock.
+        self.session_id = self.store.start_session(source_desc, config_hash(cfg), frame_by_frame,
+                                                   start_ts=ts_offset or None)
         self.db_ids: dict[int, int] = {}
         self.frames = 0
         self.person_seconds = 0.0
@@ -249,5 +254,6 @@ class IncidentManager:
             self.store.replace_samples(db_id, [(t + self.ts_offset, c)
                                                for t, c in _downsample(e.event.confidences, MAX_SAMPLES)])
         self.recorder.flush()
-        self.store.update_session(self.session_id, self.frames, self.person_seconds, ended=True)
+        self.store.update_session(self.session_id, self.frames, self.person_seconds, ended=True,
+                                  end_ts=(ts + self.ts_offset) if self.ts_offset else None)
         self.live.mark_stopped()

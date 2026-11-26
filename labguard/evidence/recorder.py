@@ -124,13 +124,9 @@ class EvidenceRecorder:
                 # usually lacks a working openh264 and only logs errors before falling back.
                 vw = cv2.VideoWriter(str(path), cv2.CAP_MSMF, cv2.VideoWriter_fourcc(*fourcc), self.fps, size)
             else:
-                # FFmpeg warns that 'VP80' is not the WebM tag, then picks VP8 anyway - hide the noise.
-                old = cv2.utils.logging.getLogLevel()
-                cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)
-                try:
-                    vw = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*fourcc), self.fps, size)
-                finally:
-                    cv2.utils.logging.setLogLevel(old)
+                # Note: OpenCV prints "tag 'VP80' is not supported ... webm" here and then writes valid VP8
+                # anyway. It is printed directly to stderr, so it cannot be silenced from Python; it is harmless.
+                vw = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*fourcc), self.fps, size)
             if vw.isOpened():
                 if self._codec is None:
                     log.info("Evidence clips use codec %s (%s)", fourcc, ext)

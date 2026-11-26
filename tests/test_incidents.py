@@ -49,6 +49,12 @@ def test_store_upsert_query_and_purge(tmp_path):
     s.set_evidence(eid, snapshot_path="snap.jpg")
     s.set_evidence(eid, clip_path="clip.mp4")  # does not wipe the snapshot
     assert s.events()[0]["snapshot_path"] == "snap.jpg" and s.events()[0]["clip_path"] == "clip.mp4"
+    assert s.events(reviewed=False)[0]["id"] == eid and s.events(reviewed=True) == []
+    s.set_review(eid, "Spoke to the student")
+    r = s.events(reviewed=True)[0]
+    assert r["reviewed_ts"] is not None and r["review_note"] == "Spoke to the student"
+    s.set_review(eid, reviewed=False)
+    assert s.events()[0]["reviewed_ts"] is None
     s.replace_samples(eid, [(now, 0.8), (now + 1, 0.9)])
     assert len(s.samples(eid)) == 2
     assert s.purge_older_than(1) == []  # too recent

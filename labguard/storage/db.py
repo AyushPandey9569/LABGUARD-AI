@@ -80,6 +80,11 @@ class EventStore:
         self._local = threading.local()
         with self._conn() as c:
             c.executescript(SCHEMA)
+            # Migrations for databases created by earlier versions.
+            have = {r["name"] for r in c.execute("PRAGMA table_info(events)")}
+            for col, typ in (("reviewed_ts", "REAL"), ("review_note", "TEXT")):
+                if col not in have:
+                    c.execute(f"ALTER TABLE events ADD COLUMN {col} {typ}")
 
     def _conn(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)
@@ -98,20 +103,22 @@ class EventStore:
             self._local.conn = None
 
     # ------------------------------------------------------------------ sessions
-    def start_session(self, source: str, config_hash: str, frame_by_frame: bool = False) -> int:
+    def start_session(self, source: str, config_hash: str, frame_by_frame: bool = False,
+                      start_ts: float | None = None) -> int:
         with self._conn() as c:
             cur = c.execute(
                 "INSERT INTO sessions(start_ts, source, config_hash, frame_by_frame) VALUES (?,?,?,?)",
-                (time.time(), source, config_hash, int(frame_by_frame)),
+                (start_ts if start_ts is not None else time.time(), source, config_hash, int(frame_by_frame)),
             )
             return int(cur.lastrowid)
 
-    def update_session(self, session_id: int, frames: int, person_seconds: float, ended: bool = False) -> None:
+    def update_session(self, session_id: int, frames: int, person_seconds: float, ended: bool = False,
+                       end_ts: float | None = None) -> None:
         with self._conn() as c:
             c.execute(
                 "UPDATE sessions SET frames=?, person_seconds=?, end_ts=CASE WHEN ? THEN ? ELSE end_ts END "
                 "WHERE id=?",
-                (frames, person_seconds, int(ended), time.time(), session_id),
+                (frames, person_seconds, int(ended), end_ts if end_ts is not None else time.time(), session_id),
             )
 
     # ------------------------------------------------------------------ events
@@ -155,6 +162,12 @@ class EventStore:
                 (event_id, snapshot_path, clip_path, int(blurred), time.time()),
             )
 
+    def set_review(self, event_id: int, note: str = "", reviewed: bool = True) -> None:
+        """Mark an incident as reviewed by a supervisor (or undo it)."""
+        with self._conn() as c:
+            c.execute("UPDATE events SET reviewed_ts=?, review_note=? WHERE id=?",
+                      (time.time() if reviewed else None, (note or None) if reviewed else None, event_id))
+
     def close_dangling(self) -> int:
         """Mark events left ACTIVE by a crashed run as resolved."""
         with self._conn() as c:
@@ -174,6 +187,7 @@ class EventStore:
         status: str | None = None,
         zone_id: str | None = None,
         limit: int = 5000,
+        reviewed: bool | None = None,
     ) -> list[dict[str, Any]]:
         sql = ("SELECT e.*, v.snapshot_path, v.clip_path FROM events e "
                "LEFT JOIN evidence v ON v.event_id = e.id WHERE 1=1")
@@ -196,6 +210,8 @@ class EventStore:
         if zone_id:
             sql += " AND (',' || e.zone_ids || ',') LIKE ?"
             args.append(f"%,{zone_id},%")
+        if reviewed is not None:
+            sql += " AND e.reviewed_ts IS NOT NULL" if reviewed else " AND e.reviewed_ts IS NULL"
         sql += " ORDER BY e.confirm_ts DESC LIMIT ?"
         args.append(limit)
         return [dict(r) for r in self._conn().execute(sql, args).fetchall()]

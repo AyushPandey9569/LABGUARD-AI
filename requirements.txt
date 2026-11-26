@@ -3,9 +3,12 @@ ultralytics>=8.3.0
 opencv-python>=4.9
 numpy>=1.26
 pyyaml>=6.0
-lap>=0.5.12                 # ByteTrack assignment solver (Ultralytics would auto-install it)
+lap>=0.5.12                        # ByteTrack assignment solver (Ultralytics would auto-install it)
+psutil>=5.9
 pytest>=8.0
-# Dashboard (Phase 4-5). PDF reports use matplotlib, installed with ultralytics.
-streamlit>=1.38
-
-
+# LabGuard application (PDF reports use matplotlib, installed with ultralytics)
+streamlit>=1.50
+plotly>=5.24                       # interactive facility map
+streamlit-image-coordinates>=0.4   # click-to-draw zones
+# Dataset tools (training/download_datasets.py)
+kagglehub>=0.3

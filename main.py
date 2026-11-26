@@ -81,9 +81,17 @@ def main() -> None:
     fps, last = 0.0, time.perf_counter()
     processed = 0
     ts = 0.0
+    # The LabGuard app stops the monitor by creating this file, so the session is closed cleanly
+    # (open incidents saved, clips flushed) instead of the process being killed.
+    stop_flag = (cfg.path("live_dir") or Path("data/live")) / "stop_monitor.flag"
+    stop_flag.unlink(missing_ok=True)
 
     try:
         for pkt in source:
+            if stop_flag.exists():
+                log.info("Stop requested from the LabGuard app")
+                stop_flag.unlink(missing_ok=True)
+                break
             ts = pkt.ts
             result = pipeline.process(pkt.frame, pkt.ts)
 

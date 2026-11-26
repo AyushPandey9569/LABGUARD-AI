@@ -156,6 +156,36 @@ def test_running_detected_walking_not(zones):
     assert [e.event.rule_id for e in run_ if e.kind is EngineEventKind.CONFIRMED] == ["V9_running"]
 
 
+def test_close_up_movement_is_not_running(zones):
+    """Regression: seated at a laptop webcam, leaning moves a partial box quickly."""
+    pl, persons, items = _pipeline(zones, classes=())
+    state = {"x": 300.0}
+
+    def leaning():
+        state["x"] += 120 if int(state["x"]) % 2 == 0 else -100
+        x = state["x"]
+        kps = upright_keypoints((x, 100, x + 600, 1600))
+        return [make_person(1, (x, 100, x + 600, 720), kps=kps, hidden=(11, 12, 13, 14, 15, 16))], []
+
+    events, _ = run_frames(pl, persons, items, leaning, 4)
+    assert not [e for e in events if e.event.rule_id == "V9_running"]
+
+
+def test_background_bottle_behind_head_is_not_drinking(zones):
+    """Regression: a bottle on a shelf behind a close-up head, hands down on the desk."""
+    pl, persons, items = _pipeline(zones)
+
+    def make():
+        box = (500, 50, 1100, 720)
+        kps = upright_keypoints((500, 50, 1100, 1500))  # big upright person; wrists near the bottom edge
+        p = make_person(2, box, kps=kps, hidden=(11, 12, 13, 14, 15, 16))
+        hx, hy = kps[0]
+        return [p], [Detection("cup_bottle", 0.7, (hx + 20, hy - 60, hx + 60, hy + 20)),
+                     Detection("goggles", 0.9, (hx - 30, hy - 30, hx + 30, hy))]
+    events, _ = run_frames(pl, persons, items, make, 4)
+    assert not [e for e in events if e.event.rule_id == "V6_eat_drink"]
+
+
 def test_lone_worker_after_hours(zones):
     pl, persons, items = _pipeline(zones, classes=())
     pl.after_hours_mode = "on"
@@ -166,7 +196,9 @@ def test_lone_worker_after_hours(zones):
 def test_drinking_from_bottle_at_face(zones):
     pl, persons, items = _pipeline(zones)
     def drinking():
-        p = make_person(2, (1000, 100, 1200, 700))
+        kps = upright_keypoints((1000, 100, 1200, 700))
+        kps[10] = (1105, 185)  # right hand raised, holding the bottle at the mouth
+        p = make_person(2, (1000, 100, 1200, 700), kps=kps)
         # bottle overlapping the face
         return [p], [Detection("cup_bottle", 0.7, (1090, 130, 1115, 175)),
                      Detection("goggles", 0.9, (1080, 120, 1120, 140))]

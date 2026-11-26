@@ -6,16 +6,39 @@ risk-scored safety events.
 
 ## Quick start
 
+Double-click **`LabGuard.bat`**. It starts the LabGuard application and opens it in its own window
+(http://localhost:8501). Everything an operator needs is in the application:
+
+| Page | Purpose |
+|---|---|
+| Overview | Safety status, what needs attention, key findings, last 24 hours |
+| Live monitor | Start/stop monitoring, live feed, active violations, session and after-hours modes |
+| Facility map | 2D floor plan with incidents placed where they happened, hotspots, per-room summary |
+| Incidents | Filterable incident log, evidence (snapshot, clip, confidence), supervisor review |
+| Analytics | Period comparison, trends, weekday x hour heatmap, per-violation and per-zone analysis, sessions |
+| Reports | PDF safety report and CSV export |
+| Zones | Click on the camera image to draw restricted and hazard zones |
+| Settings | Camera, models, lab context, privacy, alerts and per-rule settings |
+
+Command line (development and research):
+
 ```powershell
 pip install -r requirements.txt          # PyTorch with CUDA must already be installed
-python -m pytest -q                      # 45 unit tests, no camera needed
-python tools/draw_zones.py              # draw restricted / hazard zones (none until you do)
-python main.py                           # live webcam monitoring (records incidents + evidence)
-streamlit run dashboard/app.py           # dashboard at http://localhost:8501 (second terminal)
+python -m pytest -q                      # unit tests, no camera needed
+python main.py                           # monitor in a desktop window instead of the app
 python main.py --source clip.mp4 --save outputs/annotated.mp4
-python main.py --frame-by-frame          # ablation baseline (no temporal reasoning)
-python tools/demo_data.py                # simulated 3-minute session to demo the dashboard without a camera
+python tools/demo_data.py --days 14      # simulated sessions to try the app without a camera
 ```
+
+The simulated data is labelled "simulated demo" and the Analytics page warns when it is in view;
+delete `data/labguard.db` before real use.
+
+### Facility map
+
+`configs/floorplan.json` describes the site as rooms (rectangles in metres) and cameras. Both can be
+edited on the Facility map page. Each camera is calibrated with four floor points visible in its
+image (image position 0-1, plan position in metres); a perspective transform then places every
+incident, and every zone drawn on the camera image, on the plan.
 
 The first run downloads `yolo11s-pose.pt` and `yolo11s.pt` (~20 MB each) from Ultralytics.
 Live keys: `q` quit, `p` toggle practical-session mode, `z` zones, `k` skeleton.
@@ -30,9 +53,9 @@ Live keys: `q` quit, `p` toggle practical-session mode, `z` zones, `k` skeleton.
 - Events and evidence older than `privacy.retention_days` (default 30) are deleted automatically.
 - Nothing leaves the machine unless `privacy.allow_network_alerts: true`. Even then, the optional
   Telegram alert sends text only.
-- Dashboard tabs: Live feed, Incidents (filters, evidence, CSV), Analytics (KPIs, charts, location
-  heatmap), Zones (edit and hot-reload), Reports (PDF/CSV). The monitor and dashboard run as
-  separate processes and share data through `data/live/`, so reloading the dashboard never
+- Application settings are saved in `configs/local.yaml` (ignored by git), which overrides the
+  documented defaults without rewriting them. The monitor and the application run as
+  separate processes and share data through `data/live/`, so reloading the application never
   interrupts monitoring.
 
 ## What works without a PPE model

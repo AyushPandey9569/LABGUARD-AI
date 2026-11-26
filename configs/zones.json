@@ -1,5 +1,8 @@
 {
-  "camera_id": "lab1_cam1",
-  "frame_size": [1280, 720],
+  "camera_id": "cam1",
+  "frame_size": [
+    1280,
+    720
+  ],
   "zones": []
 }

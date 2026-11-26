@@ -44,6 +44,14 @@ def make_person(track_id: int, box: tuple[float, float, float, float],
     return PersonObservation(track_id, box, conf, kps, kpc)
 
 
+@pytest.fixture(autouse=True)
+def _ignore_local_settings(monkeypatch, tmp_path):
+    """Tests use the shipped defaults, not settings saved from the app (configs/local.yaml)."""
+    import labguard.config as config
+
+    monkeypatch.setattr(config, "LOCAL_OVERRIDES", tmp_path / "no_local.yaml")
+
+
 @pytest.fixture
 def zones() -> ZoneManager:
     return ZoneManager(

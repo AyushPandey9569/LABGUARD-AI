@@ -14,3 +14,8 @@ data/live/
 .claude/settings.local.json
 .env
 data/*.log
+configs/local.yaml
+data/clips/
+data/eval_cache/
+data/logs/
+data/live_demo/

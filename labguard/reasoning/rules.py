@@ -208,13 +208,19 @@ class EatDrink(Rule):
         ratio = float(self.params.get("hand_mouth_ratio", 0.6))
         best_item = max(person.best("cup_bottle"), person.best("food"))
 
-        # Bottle/food held up to the face often hides the mouth keypoints.
-        at_face = max(person.best("cup_bottle", (HEAD,)), person.best("food", (HEAD,)))
-        if at_face > 0:
-            return Signal(True, at_face, "Food/drink at mouth")
-
         mouth = mouth_point(person.keypoints, person.kp_conf, thr)
         wrists = wrist_points(person.keypoints, person.kp_conf, thr)
+
+        # Bottle/food held up to the face often hides the mouth keypoints - but it must be *held*:
+        # close to a camera the head region is large and background objects overlap it.
+        reach = float(self.params.get("hold_distance_ratio", 1.0)) * max(person.body_scale, 1.0)
+        for it in person.items:
+            d = it.detection
+            if d.cls in ("cup_bottle", "food") and it.region == HEAD:
+                cx, cy = (d.box[0] + d.box[2]) / 2, (d.box[1] + d.box[3]) / 2
+                if any(math.hypot(wx - cx, wy - cy) <= reach for wx, wy in wrists.values()):
+                    return Signal(True, d.conf, "Food/drink at mouth")
+
         if mouth is None or not wrists:
             return NOT_OBSERVABLE
         for hand, (wx, wy) in wrists.items():
@@ -276,7 +282,16 @@ class Running(Rule):
     label = "RUNNING"
 
     def check(self, person: PersonObservation, scene: SceneContext) -> Signal:
+        from labguard.pose.geometry import L_ANKLE, L_HIP, L_KNEE, R_ANKLE, R_HIP, R_KNEE, visible
+
         if person.speed_bh_per_s is None:
+            return NOT_OBSERVABLE
+        # Running is judged only with the legs in view. For an upper-body close-up (someone seated at a
+        # laptop camera) the box is partial, so ordinary leaning reads as a large speed.
+        kthr = float(self.params.get("keypoint_conf", 0.5))
+        hips = visible(person.kp_conf, (L_HIP, R_HIP), kthr)
+        legs = visible(person.kp_conf, (L_KNEE, R_KNEE, L_ANKLE, R_ANKLE), kthr)
+        if not hips or len(legs) < 2:
             return NOT_OBSERVABLE
         thr = float(self.params.get("speed_body_heights_per_s", 1.5))
         if person.speed_bh_per_s > thr:
