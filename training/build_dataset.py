@@ -170,11 +170,16 @@ def sh17_items() -> list[Item]:
         boxes += [("goggles", b) for b in by["glasses"]]
         boxes += [("gloves", b) for b in by["gloves"]]
         boxes += [("lab_coat", b) for b in by["medical-suit"]]
-        boxes += [("no_goggles", b) for b in by["face"] if not _covered(b, by["glasses"] + by["face-guard"], 0.3)]
+        # Faces narrower than 1.5 % of the image are too small to judge whether glasses are worn.
+        boxes += [("no_goggles", b) for b in by["face"]
+                  if (b[2] - b[0]) >= 0.015 and not _covered(b, by["glasses"] + by["face-guard"], 0.3)]
+        # In SH17 "hands" means bare hands (only 4 % of gloves overlap a hands box).
         boxes += [("no_gloves", b) for b in by["hands"] if not _covered(b, by["gloves"], 0.3)]
         suits = by["medical-suit"] + by["safety-suit"]
         for b in by["person"]:
-            if (b[3] - b[1]) > 0.08 and not _covered(b, suits, 0.3):
+            # Only people >= 20 % of image height: clothing must be clearly visible, and this keeps
+            # no_lab_coat from swamping the ~160 lab_coat (medical-suit) examples even more.
+            if (b[3] - b[1]) >= 0.20 and not _covered(b, suits, 0.3):
                 boxes.append(("no_lab_coat", (b[0], b[1], b[2], b[1] + 0.65 * (b[3] - b[1]))))
         items.append(Item("sh17", split, img, boxes))
     return items
