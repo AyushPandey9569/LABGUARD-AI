@@ -9,7 +9,7 @@ risk-scored safety events.
 ```powershell
 pip install -r requirements.txt          # PyTorch with CUDA must already be installed
 python -m pytest -q                      # 45 unit tests, no camera needed
-python tools/draw_zones.py --source 0    # draw restricted / hazard zones on your camera view
+python tools/draw_zones.py              # draw restricted / hazard zones (none until you do)
 python main.py                           # live webcam monitoring (records incidents + evidence)
 streamlit run dashboard/app.py           # dashboard at http://localhost:8501 (second terminal)
 python main.py --source clip.mp4 --save outputs/annotated.mp4
@@ -25,7 +25,7 @@ Live keys: `q` quit, `p` toggle practical-session mode, `z` zones, `k` skeleton.
 - Each confirmed violation is stored in SQLite (`data/labguard.db`) with a plain-English explanation,
   its confidence history, a snapshot and a clip running from 5 s before to 5 s after confirmation
   (WebM, about 0.3 MB).
-- Faces are blurred using the pose head keypoints before anything is shown, stored or sent to the
+- Face blurring (off by default, `privacy.blur_faces: true` to enable) uses the pose head keypoints and is applied before anything is shown, stored or sent to the
   dashboard. There is no face detector and no face recognition.
 - Events and evidence older than `privacy.retention_days` (default 30) are deleted automatically.
 - Nothing leaves the machine unless `privacy.allow_network_alerts: true`. Even then, the optional
@@ -60,7 +60,7 @@ goggles at 5 m roughly 4x larger in the model's input.
 ## Layout
 
 ```
-configs/           default.yaml, rules.yaml, zones.json, bytetrack_labguard.yaml
+configs/           default.yaml, rules.yaml, zones.json (yours, starts empty), zones.example.json, bytetrack_labguard.yaml
 labguard/
   ingestion/       webcam / RTSP / file reader (latest-frame-wins for live)
   detection/       YOLO pose tracker + object/PPE detectors with class mapping

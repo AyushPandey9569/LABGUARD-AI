@@ -22,7 +22,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tests"))
 
 from conftest import make_person, upright_keypoints  # noqa: E402
 
-from labguard.config import load_config  # noqa: E402
+from labguard.config import PROJECT_ROOT, load_config  # noqa: E402
+from labguard.zones import ZoneManager  # noqa: E402
 from labguard.incidents import IncidentManager  # noqa: E402
 from labguard.pipeline import LabGuardPipeline  # noqa: E402
 from labguard.privacy.blur import blur_faces  # noqa: E402
@@ -102,7 +103,9 @@ def scene(t: float):
 def main() -> None:
     cfg = load_config()
     src = Scripted()
-    pipeline = LabGuardPipeline(cfg, src, [src])
+    # The scripted scenes are laid out for the example zones, not your own camera's zones.
+    zones = ZoneManager.from_file(PROJECT_ROOT / "configs" / "zones.example.json")
+    pipeline = LabGuardPipeline(cfg, src, [src], zones=zones)
     pipeline.after_hours_mode = "off"
     labels = {r.rule_id: r.label for r in pipeline.rules}
     start = time.time() - 180
@@ -119,7 +122,8 @@ def main() -> None:
         for p in result.persons:
             x1, y1, x2, y2 = (int(v) for v in p.box)
             cv2.rectangle(frame, (x1, y1), (x2, y2), (150, 150, 150), -1)
-        vis = render(blur_faces(frame, result.persons), result, pipeline.zones, labels, 15.0, True)
+        base = blur_faces(frame, result.persons) if cfg.get("privacy.blur_faces", False) else frame
+        vis = render(base, result, pipeline.zones, labels, 15.0, True)
         mgr.on_frame(result, vis, 15.0)
         ts += 1 / fps
     mgr.close(pipeline.shutdown(ts), ts)

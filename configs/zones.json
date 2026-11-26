@@ -1,18 +1,5 @@
 {
   "camera_id": "lab1_cam1",
-  "frame_size": [1920, 1080],
-  "zones": [
-    {
-      "id": "Z1",
-      "name": "Chemical Cabinet",
-      "type": "restricted",
-      "polygon": [[1530, 270], [1890, 270], [1890, 840], [1530, 840]]
-    },
-    {
-      "id": "Z2",
-      "name": "Workstation B",
-      "type": "hazard",
-      "polygon": [[450, 525], [1050, 525], [1080, 1050], [420, 1050]]
-    }
-  ]
+  "frame_size": [1280, 720],
+  "zones": []
 }

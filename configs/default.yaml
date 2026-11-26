@@ -61,7 +61,7 @@ context:
     start: "19:00"
     end: "07:00"
 
-zones_file: configs/zones.json
+zones_file: configs/zones.json  # starts empty; draw yours with tools/draw_zones.py (example: zones.example.json)
 rules_file: configs/rules.yaml
 
 evidence:
@@ -71,7 +71,7 @@ evidence:
   fps: 10                      # evidence clip frame rate (ring buffer is JPEG-encoded)
 
 privacy:
-  blur_faces: true             # blur faces in the live view, dashboard feed and all stored evidence
+  blur_faces: false            # true = blur faces in the live view, dashboard feed and all stored evidence
   blur_method: gaussian        # gaussian | pixelate
   retention_days: 30           # events + evidence files older than this are deleted automatically
   allow_network_alerts: false  # master switch: nothing leaves this machine unless true

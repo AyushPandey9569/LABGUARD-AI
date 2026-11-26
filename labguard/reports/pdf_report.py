@@ -79,7 +79,7 @@ def build_pdf(
         ax2.spines[["top", "right"]].set_visible(False)
         fig.text(0.07, 0.08, textwrap.fill(
             "Incidents are confirmed by LabGuard's temporal reasoning engine (persistence + K-of-N frame voting), "
-            "not single-frame detections. Faces in all evidence are blurred. This report supports, and does not "
+            "not single-frame detections. This report supports, and does not "
             "replace, human supervision.", 110), fontsize=8, color="gray")
         pdf.savefig(fig)
         plt.close(fig)
@@ -131,7 +131,7 @@ def build_pdf(
                     ax.axis("off")
                 for ax in list(axes.flat)[len(top):]:
                     ax.axis("off")
-                fig.suptitle("Evidence - highest-risk incidents (faces blurred)", fontsize=12)
+                fig.suptitle("Evidence - highest-risk incidents", fontsize=12)
                 fig.tight_layout()
                 pdf.savefig(fig)
                 plt.close(fig)

@@ -81,7 +81,8 @@ with st.sidebar:
         live.write_control({"practical_session": session_on, "after_hours_mode": ah_mode})
         st.toast("Mode change sent to monitor")
     st.divider()
-    st.caption("Faces are blurred in all feeds and evidence. Data stays on this machine.")
+    st.caption(("Faces are blurred in all feeds and evidence. " if cfg.get("privacy.blur_faces", False) else "")
+               + "Data stays on this machine.")
 
 tab_live, tab_inc, tab_an, tab_zones, tab_rep = st.tabs(["Live", "Incidents", "Analytics", "Zones", "Reports"])
 
@@ -174,7 +175,7 @@ with tab_inc:
             c1, c2 = st.columns(2)
             with c1:
                 if isinstance(r["snapshot_path"], str) and Path(r["snapshot_path"]).exists():
-                    st.image(r["snapshot_path"], caption="Snapshot at confirmation (faces blurred)")
+                    st.image(r["snapshot_path"], caption="Snapshot at confirmation")
                 else:
                     st.caption("Snapshot not available")
             with c2:
