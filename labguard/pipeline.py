@@ -12,6 +12,7 @@ import numpy as np
 from labguard.association.ppe import associate
 from labguard.config import AppConfig
 from labguard.pose import geometry as geo
+from labguard.pose.activity import classify as classify_activity
 from labguard.pose.kinematics import KinematicsTracker
 from labguard.reasoning.rules import Rule, SceneContext, build_rules
 from labguard.reasoning.temporal import (
@@ -112,6 +113,9 @@ class LabGuardPipeline:
 
         speed_window = float((cfg.rules.get("V9_running") or {}).get("speed_window_s", 0.5))
         self.kinematics = KinematicsTracker(window_s=speed_window)
+        self._run_speed = float((cfg.rules.get("V9_running") or {}).get("speed_body_heights_per_s", 1.5))
+        self._frame_index = 0
+        self._last_items: dict[int, list[Detection]] = {}
 
         self.practical_session = bool(cfg.get("context.practical_session_mode", True))
         self.after_hours_mode = str(cfg.get("context.after_hours.mode", "auto"))
@@ -142,8 +146,14 @@ class LabGuardPipeline:
         t0 = time.perf_counter()
         person_boxes = [p.box for p in persons]
         detections: list[Detection] = []
-        for src in self.item_sources:
-            detections.extend(src.detect(frame, person_boxes))
+        for i, src in enumerate(self.item_sources):
+            # Optional frame skipping per detector: phones, cups and PPE barely move between frames,
+            # so reusing the previous result frees GPU time for the person/pose model.
+            every = max(1, int(getattr(src, "every_n_frames", 1)))
+            if self._frame_index % every == 0 or i not in self._last_items:
+                self._last_items[i] = src.detect(frame, person_boxes)
+            detections.extend(self._last_items[i])
+        self._frame_index += 1
         timings["detect"] = (time.perf_counter() - t0) * 1000
 
         t0 = time.perf_counter()
@@ -167,6 +177,7 @@ class LabGuardPipeline:
             p.speed_bh_per_s = self.kinematics.update(
                 p.track_id, ts, geo.hip_center(p.keypoints, p.kp_conf, p.box, thr), p.box_height
             )
+            p.activity = classify_activity(p, thr, self._run_speed)
         unassigned = associate(persons, detections, self.min_overlap)
 
         scene = SceneContext(ts, persons, self.zones, self.practical_session, self.is_after_hours(),
@@ -257,4 +268,5 @@ def build_pipeline(cfg: AppConfig, frame_by_frame: bool = False, mode: str = "D"
                 crop_padding=float(m.get("crop_padding", 0.15)),
             )
         )
+        items[-1].every_n_frames = int(m.get("every_n_frames", 1))
     return LabGuardPipeline(cfg, pose, items, frame_by_frame=frame_by_frame, mode=mode)

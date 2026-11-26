@@ -18,12 +18,14 @@ from pathlib import Path
 
 import cv2
 
+from labguard.cameras import apply_camera, get_camera
 from labguard.config import load_config
 from labguard.incidents import IncidentManager
 from labguard.ingestion import VideoSource
 from labguard.pipeline import build_pipeline
 from labguard.privacy.blur import blur_faces
 from labguard.reasoning.temporal import EngineEventKind
+from labguard.streaming import MJPEGServer
 from labguard.types import SCENE_TRACK_ID
 from labguard.visualization.overlay import render
 
@@ -33,7 +35,8 @@ log = logging.getLogger("labguard")
 def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="LabGuard AI live monitor")
     ap.add_argument("--config", default=None, help="path to config YAML (default: configs/default.yaml)")
-    ap.add_argument("--source", default=None, help="webcam index, video file, or rtsp:// URL")
+    ap.add_argument("--camera", default=None, help="camera id from the cameras list (default: the first camera)")
+    ap.add_argument("--source", default=None, help="override the camera source: webcam index, video file, rtsp:// URL")
     ap.add_argument("--save", default=None, help="write the annotated video to this path")
     ap.add_argument("--no-show", action="store_true", help="do not open a window")
     ap.add_argument("--max-frames", type=int, default=0, help="stop after N processed frames")
@@ -56,7 +59,10 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
                         datefmt="%H:%M:%S")
     args = parse_args()
-    cfg = load_config(args.config)
+    base_cfg = load_config(args.config)
+    camera = get_camera(base_cfg, args.camera)
+    cfg = apply_camera(base_cfg, camera)
+    log.info("Camera %s (%s): %s", camera.id, camera.name, camera.source)
     src_type, uri = source_from_args(args.source, cfg)
 
     pipeline = build_pipeline(cfg, frame_by_frame=args.frame_by_frame)
@@ -69,10 +75,17 @@ def main() -> None:
     )
 
     incidents = None if args.no_record else IncidentManager(
-        cfg, pipeline, f"{src_type}:{uri}",
+        cfg, pipeline, f"{camera.name} ({src_type}:{uri})",
         ts_offset=time.time() if src_type == "file" else 0.0,  # file time -> wall clock
         frame_by_frame=args.frame_by_frame,
     )
+    stream = None
+    if cfg.get("streaming.enabled", True):
+        stream = MJPEGServer(port=int(cfg.get("streaming.port", 8765)), quality=int(cfg.get("streaming.quality", 75)))
+        if not stream.start():
+            stream = None
+    if incidents is not None and stream is not None:
+        incidents.stream_url = stream.url
     blur = bool(cfg.get("privacy.blur_faces", True))
     blur_method = str(cfg.get("privacy.blur_method", "gaussian"))
 
@@ -113,6 +126,8 @@ def main() -> None:
             base = blur_faces(pkt.frame, result.persons, blur_method) if blur else pkt.frame
             vis = render(base, result, pipeline.zones, labels, fps, pipeline.practical_session,
                          show_zones, show_skel)
+            if stream is not None:
+                stream.update(vis)
             if incidents is not None:
                 incidents.on_frame(result, vis, fps)
             if args.save:
@@ -145,6 +160,8 @@ def main() -> None:
         pass
     finally:
         source.stop()
+        if stream is not None:
+            stream.stop()
         final_events = pipeline.shutdown(ts)
         for e in final_events:
             log.info("Closed open event #%d %s at shutdown", e.event.event_id, labels.get(e.event.rule_id))

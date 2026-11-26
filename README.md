@@ -12,13 +12,32 @@ Double-click **`LabGuard.bat`**. It starts the LabGuard application and opens it
 | Page | Purpose |
 |---|---|
 | Overview | Safety status, what needs attention, key findings, last 24 hours |
-| Live monitor | Start/stop monitoring, live feed, active violations, session and after-hours modes |
+| Activity | Right now: people in view per camera, what each is doing, PPE, items held, live event stream |
+| Cameras | Live video of every camera (full frame rate), per-camera start/stop and session mode |
 | Facility map | 2D floor plan with incidents placed where they happened, hotspots, per-room summary |
 | Incidents | Filterable incident log, evidence (snapshot, clip, confidence), supervisor review |
 | Analytics | Period comparison, trends, weekday x hour heatmap, per-violation and per-zone analysis, sessions |
 | Reports | PDF safety report and CSV export |
-| Zones | Click on the camera image to draw restricted and hazard zones |
-| Settings | Camera, models, lab context, privacy, alerts and per-rule settings |
+| Zones | Click on a camera's image to draw its restricted and hazard zones |
+| Notifications | Recipients, email / Telegram / Teams-Slack alerts, escalation tiers, daily summary, send log |
+| Settings | Cameras, models, lab context, privacy, alerts and per-rule settings |
+
+### Multiple cameras
+
+Add cameras on Settings > Cameras: a webcam index, an IP camera URL (`rtsp://...`) or a video file.
+Each camera runs in its own monitor process (`python main.py --camera cam2`) with its own zones,
+live status and video stream (MJPEG on 127.0.0.1, port 8765 + n), so one camera failing never
+affects the others. Incidents record their camera, and the facility map places them with that
+camera's calibration.
+
+### Notifications and escalation
+
+`tools/notify_service.py` (started from the app, and with any camera when notifications are on)
+sends each incident once to tier-1 recipients at or above their risk level. High and critical
+incidents that are still not reviewed after 5 / 15 minutes (configurable) escalate to tier-2 /
+tier-3 recipients, such as the safety manager and facility head; reviewing the incident stops
+escalation. An optional daily summary goes to managers. Every message is logged. SMTP passwords
+and bot tokens are kept in `.env`, and nothing is sent unless "Allow network alerts" is on.
 
 Command line (development and research):
 

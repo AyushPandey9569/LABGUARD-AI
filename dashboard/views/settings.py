@@ -4,7 +4,7 @@ import cv2
 import pandas as pd
 import streamlit as st
 
-from common import ROOT, camera_busy_reason, cfg, page_header
+from common import ROOT, camera_busy_reason, cameras, cfg, page_header
 from labguard.config import LOCAL_OVERRIDES, load_local_overrides, save_local_overrides
 from labguard.reasoning.rules import RULE_REGISTRY
 
@@ -36,21 +36,29 @@ with st.expander("Detect cameras", icon=":material/search:"):
         st.caption(f"Can't scan now: {busy}.")
 
 res_options = ["1280x720", "1920x1080", "640x480"]
-cur_res = f"{c.get('source.width')}x{c.get('source.height')}"
+cams = cameras()
 models = ["(none)"] + [p.relative_to(ROOT).as_posix() for p in sorted((ROOT / "models").glob("*.pt"))]
 cur_ppe = c.get("models.ppe.weights") or "(none)"
 
 with st.form("settings"):
-    t_cam, t_det, t_ctx, t_priv, t_rules = st.tabs(["Camera", "Detection", "Lab context", "Privacy and alerts",
+    t_cam, t_det, t_ctx, t_priv, t_rules = st.tabs(["Cameras", "Detection", "Lab context", "Privacy and alerts",
                                                     "Rules"])
     with t_cam:
-        a, b = st.columns(2)
-        cam = a.number_input("Camera index", 0, 9, int(c.get("source.uri", 1)),
-                             help="Use 'Detect cameras' above to see which index is which. On this laptop the "
-                                  "built-in webcam is 1; 0 is a virtual camera.")
-        res = b.selectbox("Resolution", res_options, index=res_options.index(cur_res) if cur_res in res_options else 0,
-                          help="1280x720 suits a laptop webcam. Use 1920x1080 for a camera several metres from "
-                               "the benches so small PPE stays visible.")
+        st.caption("One row per camera. Source is a webcam index (see 'Detect cameras' above; this laptop's built-in "
+                   "webcam is 1), an IP camera URL such as rtsp://user:password@192.168.1.20/stream1, or a video "
+                   "file. Each camera gets its own zones and live view. Add a row to add a camera.")
+        cam_rows = [{"id": cm.id, "name": cm.name, "source": str(cm.source),
+                     "resolution": f"{cm.width}x{cm.height}" if f"{cm.width}x{cm.height}" in res_options else "1280x720",
+                     "enabled": cm.enabled} for cm in cams]
+        cams_edited = st.data_editor(pd.DataFrame(cam_rows), num_rows="dynamic", hide_index=True, width="stretch",
+                                     column_config={
+                                         "id": st.column_config.TextColumn("Id", required=True,
+                                                                           help="Short unique id, e.g. cam2"),
+                                         "name": st.column_config.TextColumn("Name", required=True),
+                                         "source": st.column_config.TextColumn("Source", required=True),
+                                         "resolution": st.column_config.SelectboxColumn("Resolution",
+                                                                                        options=res_options),
+                                         "enabled": st.column_config.CheckboxColumn("Enabled")}, key="cams")
     with t_det:
         a, b, d = st.columns(3)
         pose_sz = a.selectbox("Person and pose model input size", [640, 960],
@@ -97,10 +105,25 @@ with st.form("settings"):
     saved = st.form_submit_button("Save settings", icon=":material/save:", type="primary")
 
 if saved:
-    w, h = (int(v) for v in res.split("x"))
+    old = {cm.id: cm for cm in cams}
+    new_cams = []
+    for i, r in enumerate(cams_edited.dropna(subset=["id"]).to_dict("records")):
+        cid = str(r["id"]).strip().replace(" ", "_")
+        w, h = (int(v) for v in str(r.get("resolution") or "1280x720").split("x"))
+        prev = old.get(cid)
+        new_cams.append({"id": cid, "name": str(r.get("name") or cid), "source": str(r.get("source") or "0").strip(),
+                         "width": w, "height": h, "enabled": bool(r.get("enabled", True)),
+                         "zones_file": prev.zones_file if prev else
+                         ("configs/zones.json" if i == 0 else f"configs/zones_{cid}.json"),
+                         "stream_port": prev.stream_port if prev else 8765 + i})
+    ports = [c_["stream_port"] for c_ in new_cams]
+    for c_ in new_cams:  # keep video ports unique when cameras are added or removed
+        while ports.count(c_["stream_port"]) > 1:
+            c_["stream_port"] = max(ports) + 1
+            ports = [x["stream_port"] for x in new_cams]
     local = load_local_overrides()
     local.update({
-        "source": {**local.get("source", {}), "uri": int(cam), "width": w, "height": h},
+        "cameras": new_cams,
         "models": {**local.get("models", {}),
                    "pose": {**local.get("models", {}).get("pose", {}), "imgsz": int(pose_sz)},
                    "objects": {**local.get("models", {}).get("objects", {}), "imgsz": int(obj_sz)},

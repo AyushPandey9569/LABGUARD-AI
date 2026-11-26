@@ -5,15 +5,19 @@ import numpy as np
 import streamlit as st
 from streamlit_image_coordinates import streamlit_image_coordinates
 
-from common import ROOT, camera_busy_reason, cfg, decode, grab_camera_frame, live, live_dir, page_header
+from common import ROOT, camera_busy_reason, cameras, decode, grab_camera_frame, live, live_dir, page_header
 from labguard.zones.zone_manager import ZONE_TYPES
 
 page_header("Zones", "Click on the image to outline an area, then save it as a zone. The running monitor picks "
             "up changes within a second. Keep the camera in the same position after drawing.")
 
-c = cfg()
-zones_path = c.path("zones_file")
-BG = live_dir() / "zone_background.jpg"
+cams = cameras()
+cam_names = {cm.id: cm.name for cm in cams}
+cam_id = st.segmented_control("Camera", list(cam_names), default=cams[0].id, format_func=lambda i: cam_names[i]) \
+    or cams[0].id
+cam = next(cm for cm in cams if cm.id == cam_id)
+zones_path = ROOT / cam.zones_file
+BG = live_dir(cam.id) / "zone_background.jpg"
 COLORS = {"restricted": (0, 0, 255), "hazard": (0, 165, 255), "general": (200, 200, 200)}
 HELP = {"restricted": "nobody may enter (V4)", "hazard": "gloves required, no phones (V3, V7)",
         "general": "informational only"}
@@ -24,25 +28,26 @@ BADGE = {"restricted": "red", "hazard": "orange", "general": "gray"}
 def load_zones() -> dict:
     if zones_path and zones_path.exists():
         return json.loads(zones_path.read_text(encoding="utf-8"))
-    return {"camera_id": "cam1", "frame_size": [1280, 720], "zones": []}
+    return {"camera_id": cam.id, "frame_size": [cam.width, cam.height], "zones": []}
 
 
 def save_zones(data: dict) -> None:
+    data["camera_id"] = cam.id
+    zones_path.parent.mkdir(parents=True, exist_ok=True)
     zones_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
 # ---- background image: live monitor frame, else a captured snapshot
-bg = decode(live().read_frame()) if live().read_status().get("running") else None
+bg = decode(live(cam.id).read_frame()) if live(cam.id).read_status().get("running") else None
 if bg is None and BG.exists():
     bg = cv2.imread(str(BG))
 
 cap_col, info_col = st.columns([1, 3])
 with cap_col:
-    busy = camera_busy_reason()
+    busy = camera_busy_reason(cam.id)
     if st.button("Capture frame", icon=":material/photo_camera:", disabled=busy is not None, width="stretch"):
         with st.spinner("Opening camera..."):
-            f = grab_camera_frame(int(c.get("source.uri", 1)), int(c.get("source.width", 1280)),
-                                  int(c.get("source.height", 720)))
+            f = grab_camera_frame(cam.source, cam.width, cam.height)
         if f is None:
             st.error("Could not read from the camera. Check the camera index on the Settings page.")
         else:
@@ -108,7 +113,7 @@ with right:
             data["frame_size"], ref_w, ref_h = [fw, fh], fw, fh
         sx, sy = ref_w / fw, ref_h / fh
         ids = {z["id"] for z in data.get("zones", [])}
-        zid = next(f"Z{i}" for i in range(1, 100) if f"Z{i}" not in ids)
+        zid = next(f"{cam.id}-Z{i}" for i in range(1, 100) if f"{cam.id}-Z{i}" not in ids)
         data.setdefault("zones", []).append({
             "id": zid, "name": name or zid, "type": ztype,
             "polygon": [[round(x * sx, 1), round(y * sy, 1)] for x, y in st.session_state.pts]})

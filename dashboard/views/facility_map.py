@@ -8,7 +8,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from common import LEVEL_COLORS, ROOT, cfg, level_badge, page_header, store
+from common import LEVEL_COLORS, ROOT, cameras, level_badge, page_header, store
 from labguard.floorplan import ROOM_TYPES, Camera, FloorPlan, Room
 from labguard.reasoning.rules import RULE_REGISTRY
 from labguard.reports import analytics as an
@@ -18,10 +18,13 @@ page_header("Facility map", "Where incidents happen across the site. Hover for d
 
 PLAN_PATH = ROOT / "configs" / "floorplan.json"
 plan = FloorPlan.load(PLAN_PATH)
-c = cfg()
-zones_path = c.path("zones_file")
-zones_data = json.loads(zones_path.read_text(encoding="utf-8")) if zones_path and zones_path.exists() else {}
-camera = plan.camera(zones_data.get("camera_id"))
+app_cams = cameras()
+camera = plan.camera(app_cams[0].id) if plan.cameras else None
+
+
+def load_zone_file(path):
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
 LABELS = {rid: cls.label.capitalize() for rid, cls in RULE_REGISTRY.items()}
 ROOM_FILL = {"lab": "#1d3557", "storage": "#4a3b1f", "corridor": "#262c38", "office": "#21372c",
              "utility": "#33283f", "exit": "#1c4a40"}
@@ -45,7 +48,13 @@ df = an.events_frame(store().events(since=since, rule_ids=types or None, levels=
 if not df.empty and camera is not None:
     df = df.dropna(subset=["foot_x", "foot_y"]).copy()
 if not df.empty and camera is not None:
-    xy = plan.project(camera, df[["foot_x", "foot_y"]].to_numpy(np.float32))
+    # each incident is placed with the calibration of the camera that saw it
+    if "camera_id" not in df:
+        df["camera_id"] = None
+    xy = np.zeros((len(df), 2), np.float32)
+    for cid, idx in df.groupby(df["camera_id"].fillna(app_cams[0].id)).groups.items():
+        rows = df.index.get_indexer(idx)
+        xy[rows] = plan.project(plan.camera(cid), df.loc[idx, ["foot_x", "foot_y"]].to_numpy(np.float32))
     # spread exactly overlapping markers a little (deterministic per incident) so each stays clickable
     jit = np.array([[((zlib.crc32(str(i).encode()) >> s) % 100 - 50) / 250 for s in (0, 8)] for i in df["id"]])
     df["map_x"], df["map_y"] = xy[:, 0] + jit[:, 0], xy[:, 1] + jit[:, 1]
@@ -80,10 +89,14 @@ for cam in plan.cameras:
                              textfont=dict(color="#8fb5ff", size=10), hoverinfo="text", hovertext=cam.name,
                              marker=dict(symbol="square", size=12, color="#3a86ff"), showlegend=False))
 
-if camera is not None and zones_data.get("zones"):
+for app_cam in app_cams:
+    zones_data = load_zone_file(ROOT / app_cam.zones_file)
+    plan_cam = plan.camera(app_cam.id) if plan.cameras else None
+    if plan_cam is None or not zones_data.get("zones"):
+        continue
     fw, fh = zones_data.get("frame_size", [1280, 720])
     for z in zones_data["zones"]:
-        poly = plan.project_zone(camera, z["polygon"], (fw, fh))
+        poly = plan.project_zone(plan_cam, z["polygon"], (fw, fh))
         color = {"restricted": "214,40,40", "hazard": "240,140,0"}.get(z["type"], "160,160,160")
         fig.add_trace(go.Scatter(x=poly[:, 0], y=poly[:, 1], mode="lines", fill="toself",
                                  fillcolor=f"rgba({color},0.22)", line=dict(color=f"rgba({color},0.9)", width=1.5),

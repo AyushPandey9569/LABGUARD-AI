@@ -42,6 +42,6 @@ def test_zone_projection_and_roundtrip(tmp_path):
     assert poly.shape == (5, 2) and np.allclose(poly[0], poly[-1])
     p.save(tmp_path / "fp.json")
     q = FloorPlan.load(tmp_path / "fp.json")
-    assert [r.name for r in q.rooms] == [r.name for r in p.rooms] and q.cameras[0].id == "lab1_cam1"
-    assert p.camera("unknown").id == "lab1_cam1"  # falls back to the first camera
+    assert [r.name for r in q.rooms] == [r.name for r in p.rooms] and q.cameras[0].id == "cam1"
+    assert p.camera("unknown").id == "cam1"  # falls back to the first camera
     assert Camera("c", "c", 0, 0).homography().shape == (3, 3)

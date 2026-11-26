@@ -15,7 +15,7 @@
   ],
   "cameras": [
     {
-      "id": "lab1_cam1",
+      "id": "cam1",
       "name": "Chemistry Lab A",
       "x": 6.0,
       "y": 0.4,

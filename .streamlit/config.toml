@@ -1,9 +1,26 @@
 [theme]
-base = "dark"
-primaryColor = "#3a86ff"
-backgroundColor = "#0f1420"
-secondaryBackgroundColor = "#1a2233"
-textColor = "#e6e9ef"
+base = "light"
+primaryColor = "#2563eb"
+backgroundColor = "#f3f5f9"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#0f172a"
+font = "'Segoe UI Variable Text', 'Segoe UI', Inter, system-ui, sans-serif"
+headingFont = "'Segoe UI Variable Display', 'Segoe UI', Inter, system-ui, sans-serif"
+baseFontSize = 15
+baseRadius = "10px"
+buttonRadius = "8px"
+borderColor = "#e2e8f0"
+dataframeBorderColor = "#e2e8f0"
+showWidgetBorder = true
+showSidebarBorder = false
+chartCategoricalColors = ["#2563eb", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6", "#06b6d4", "#ec4899", "#84cc16", "#64748b"]
+
+[theme.sidebar]
+backgroundColor = "#0b1324"
+secondaryBackgroundColor = "#16213a"
+textColor = "#cbd5e1"
+primaryColor = "#60a5fa"
+borderColor = "#1e293b"
 
 [client]
 toolbarMode = "minimal"

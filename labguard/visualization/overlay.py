@@ -92,7 +92,7 @@ def render(
             cv2.rectangle(img, (bx1, by1), (bx2, by2), c, 1)
             cv2.putText(img, f"{d.cls} {d.conf:.2f}", (bx1, by2 + 12), FONT, 0.4, c, 1, cv2.LINE_AA)
 
-        _label(img, f"ID {p.track_id}", (x1, y1 - 2), color)
+        _label(img, f"ID {p.track_id}" + (f" | {p.activity}" if p.activity else ""), (x1, y1 - 2), color)
         for i, ev in enumerate(sorted(evs, key=lambda e: -e.score)):
             _label(img, f"{labels.get(ev.rule_id, ev.rule_id)} {ev.score}", (x1, y2 + 22 + 22 * i),
                    LEVEL_COLORS[ev.level], 0.5)

@@ -55,6 +55,7 @@ class PersonObservation:
     hand_zones: set[str] = field(default_factory=set)  # zone ids containing a visible wrist
     body_scale: float = 1.0  # shoulder width (or fraction of box height) in pixels
     speed_bh_per_s: float | None = None  # hip speed in body-heights per second
+    activity: str = ""  # coarse label for the live view (see labguard.pose.activity)
 
     @property
     def box_height(self) -> float:

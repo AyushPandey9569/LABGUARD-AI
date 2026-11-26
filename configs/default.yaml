@@ -9,6 +9,17 @@ source:
   process_every_n_frames: 1    # 4050 handles every frame; raise to 2 on CPU
   reconnect_seconds: 5
 
+# Cameras. Each runs in its own monitor process (python main.py --camera <id>), with its own zones
+# file and live video stream. Add more here or on the Settings page of the app.
+cameras:
+  - id: cam1
+    name: Chemistry Lab A
+    source: 1                  # webcam index, video file or rtsp:// URL
+    width: 1280
+    height: 720
+    zones_file: configs/zones.json
+    stream_port: 8765
+
 device: auto                   # auto | cpu | cuda:0
 half_precision: true           # FP16 on GPU (ignored on CPU)
 
@@ -16,18 +27,20 @@ models:
   pose:                        # finds + tracks people and gives 17 COCO keypoints
     weights: yolo11s-pose.pt
     imgsz: 640                 # 640 suits the 720p laptop webcam; use 960 for a 1080p camera ~5 m away
-    conf: 0.35
+    conf: 0.50                 # raised from 0.35: weak "person" detections on objects caused false people
     keypoint_conf: 0.50        # keypoints below this count as "not visible"
   objects:                     # pretrained COCO model: phone, cup/bottle, food
     weights: yolo11s.pt
     imgsz: 640                 # 960 helps small phones/cups at a distance, at ~2x the cost
     conf: 0.30
     class_map: coco
+    every_n_frames: 2          # run every 2nd frame, reuse results in between (objects barely move)
   ppe:                         # your fine-tuned PPE model (see training/train.py); null disables V1-V3
     weights: null              # e.g. models/labguard_ppe.pt
     imgsz: 640
     conf: 0.30
     class_map: ppe
+    every_n_frames: 2
     mode: crops                # crops = run on each person crop (much better at 5 m) | full = whole frame
     crop_padding: 0.15
 
@@ -89,6 +102,11 @@ storage:
   db_path: data/labguard.db
 
 live_dir: data/live            # latest frame + status for the dashboard, control file back
+
+streaming:                     # live video for the app (MJPEG on this computer only)
+  enabled: true
+  port: 8765
+  quality: 75
 
 # Class maps: model class name (case/space/dash-insensitive) -> canonical LabGuard class.
 # Edit the "ppe" map so it matches the class names of the dataset you train on.

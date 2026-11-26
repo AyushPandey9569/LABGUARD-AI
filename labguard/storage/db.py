@@ -57,6 +57,19 @@ CREATE TABLE IF NOT EXISTS event_samples (
     confidence REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_samples_event ON event_samples(event_id);
+CREATE TABLE IF NOT EXISTS notifications (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id   INTEGER NOT NULL,          -- -1 for daily summaries
+    recipient  TEXT NOT NULL,
+    channel    TEXT NOT NULL,
+    tier       INTEGER NOT NULL,          -- 1 = immediate, 2/3 = escalation, 0 = daily summary
+    ts         REAL NOT NULL,
+    ok         INTEGER NOT NULL,
+    subject    TEXT,
+    detail     TEXT,
+    UNIQUE(event_id, recipient, channel, tier)
+);
+CREATE INDEX IF NOT EXISTS idx_notifications_ts ON notifications(ts);
 CREATE TABLE IF NOT EXISTS evidence (
     event_id      INTEGER PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE,
     snapshot_path TEXT,
@@ -69,7 +82,7 @@ CREATE TABLE IF NOT EXISTS evidence (
 EVENT_FIELDS = (
     "rule_id", "label", "track_id", "zone_ids", "start_ts", "confirm_ts", "end_ts", "end_reason", "status",
     "score", "level", "peak_score", "peak_level", "mean_conf", "reopen_count", "detail", "explanation",
-    "foot_x", "foot_y",
+    "foot_x", "foot_y", "camera_id",
 )
 
 
@@ -82,9 +95,11 @@ class EventStore:
             c.executescript(SCHEMA)
             # Migrations for databases created by earlier versions.
             have = {r["name"] for r in c.execute("PRAGMA table_info(events)")}
-            for col, typ in (("reviewed_ts", "REAL"), ("review_note", "TEXT")):
+            for col, typ in (("reviewed_ts", "REAL"), ("review_note", "TEXT"), ("camera_id", "TEXT")):
                 if col not in have:
                     c.execute(f"ALTER TABLE events ADD COLUMN {col} {typ}")
+            if "camera_id" not in {r["name"] for r in c.execute("PRAGMA table_info(sessions)")}:
+                c.execute("ALTER TABLE sessions ADD COLUMN camera_id TEXT")
 
     def _conn(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)
@@ -104,11 +119,12 @@ class EventStore:
 
     # ------------------------------------------------------------------ sessions
     def start_session(self, source: str, config_hash: str, frame_by_frame: bool = False,
-                      start_ts: float | None = None) -> int:
+                      start_ts: float | None = None, camera_id: str | None = None) -> int:
         with self._conn() as c:
             cur = c.execute(
-                "INSERT INTO sessions(start_ts, source, config_hash, frame_by_frame) VALUES (?,?,?,?)",
-                (start_ts if start_ts is not None else time.time(), source, config_hash, int(frame_by_frame)),
+                "INSERT INTO sessions(start_ts, source, config_hash, frame_by_frame, camera_id) VALUES (?,?,?,?,?)",
+                (start_ts if start_ts is not None else time.time(), source, config_hash, int(frame_by_frame),
+                 camera_id),
             )
             return int(cur.lastrowid)
 
@@ -168,6 +184,32 @@ class EventStore:
             c.execute("UPDATE events SET reviewed_ts=?, review_note=? WHERE id=?",
                       (time.time() if reviewed else None, (note or None) if reviewed else None, event_id))
 
+    # ------------------------------------------------------------------ notifications
+    def was_notified(self, event_id: int, recipient: str, tier: int) -> bool:
+        row = self._conn().execute(
+            "SELECT 1 FROM notifications WHERE event_id=? AND recipient=? AND tier=? AND ok=1 LIMIT 1",
+            (event_id, recipient, tier)).fetchone()
+        return row is not None
+
+    def attempts(self, event_id: int, recipient: str, channel: str, tier: int) -> int:
+        row = self._conn().execute(
+            "SELECT COUNT(*) AS n FROM notifications WHERE event_id=? AND recipient=? AND channel=? AND tier=?",
+            (event_id, recipient, channel, tier)).fetchone()
+        return int(row["n"])
+
+    def log_notification(self, event_id: int, recipient: str, channel: str, tier: int, ok: bool,
+                         subject: str, detail: str = "") -> None:
+        with self._conn() as c:
+            c.execute(
+                "INSERT INTO notifications(event_id, recipient, channel, tier, ts, ok, subject, detail) "
+                "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(event_id, recipient, channel, tier) DO UPDATE SET "
+                "ts=excluded.ts, ok=excluded.ok, detail=excluded.detail",
+                (event_id, recipient, channel, tier, time.time(), int(ok), subject, detail))
+
+    def notifications(self, limit: int = 200) -> list[dict[str, Any]]:
+        return [dict(r) for r in self._conn().execute(
+            "SELECT * FROM notifications ORDER BY ts DESC LIMIT ?", (limit,)).fetchall()]
+
     def close_dangling(self) -> int:
         """Mark events left ACTIVE by a crashed run as resolved."""
         with self._conn() as c:
@@ -188,6 +230,7 @@ class EventStore:
         zone_id: str | None = None,
         limit: int = 5000,
         reviewed: bool | None = None,
+        camera_id: str | None = None,
     ) -> list[dict[str, Any]]:
         sql = ("SELECT e.*, v.snapshot_path, v.clip_path FROM events e "
                "LEFT JOIN evidence v ON v.event_id = e.id WHERE 1=1")
@@ -212,6 +255,9 @@ class EventStore:
             args.append(f"%,{zone_id},%")
         if reviewed is not None:
             sql += " AND e.reviewed_ts IS NOT NULL" if reviewed else " AND e.reviewed_ts IS NULL"
+        if camera_id:
+            sql += " AND e.camera_id = ?"
+            args.append(camera_id)
         sql += " ORDER BY e.confirm_ts DESC LIMIT ?"
         args.append(limit)
         return [dict(r) for r in self._conn().execute(sql, args).fetchall()]

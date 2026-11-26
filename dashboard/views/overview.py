@@ -4,8 +4,8 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from common import (GLOSSARY, ROOT, cfg, level_badge, monitor_status, page_header, safety_status, store,
-                    zone_names)
+from common import (GLOSSARY, ROOT, banner, cameras, cfg, kpi_cards, monitor_status, page_header, safety_status,
+                    store, zone_names)
 from labguard.reports import analytics as an
 
 page_header("Overview", "Current safety status, what needs attention, and the last seven days.")
@@ -24,24 +24,24 @@ active = m.get("active", []) if m["alive"] else []
 
 # ------------------------------------------------------------------ status banner
 level, headline, detail = safety_status(active, last24, m["alive"])
-show = {"critical": st.error, "warning": st.warning, "ok": st.success, "idle": st.info}[level]
-icon = {"critical": ":material/emergency:", "warning": ":material/warning:", "ok": ":material/verified_user:",
-        "idle": ":material/videocam_off:"}[level]
-show(f"**{headline}** - {detail}", icon=icon)
+banner(level, headline, detail)
 
 # ------------------------------------------------------------------ key figures
-cols = st.columns(5, border=True)
-cols[0].metric("Active now", len(active) if m["alive"] else "-",
-               help="Violations currently in progress on the live camera.")
-cols[1].metric("Last 24 hours", len(last24),
-               f"{sum(1 for e in last24 if not e.get('reviewed_ts'))} to review" if last24 else None,
-               delta_color="off", help=GLOSSARY["Incident"])
-cols[2].metric("Last 7 days", k["total"], f"{k['critical']} critical" if k["critical"] else None,
-               delta_color="off", help=GLOSSARY["Incident"])
-cols[3].metric("Compliance, 7 days", "-" if k["compliance_pct"] is None else f"{k['compliance_pct']:.1f}%",
-               help=GLOSSARY["Compliance"])
 rate = k["total"] / k["person_hours"] if k["person_hours"] else None
-cols[4].metric("Rate, 7 days", "-" if rate is None else f"{rate:.2f}/h", help=GLOSSARY["Per person-hour"])
+to_review = sum(1 for e in last24 if not e.get("reviewed_ts"))
+kpi_cards([
+    {"label": "Cameras live", "value": f"{m['cameras_running']} / {m['cameras_total']}",
+     "sub": f"{m['persons']} people in view" if m["alive"] else "not monitoring",
+     "tone": "green" if m["alive"] else "gray"},
+    {"label": "Active now", "value": len(active), "sub": "violations in progress",
+     "tone": "red" if active else "green", "help": "Violations currently in progress on any live camera."},
+    {"label": "Last 24 hours", "value": len(last24), "sub": f"{to_review} awaiting review" if last24 else "no incidents",
+     "tone": "amber" if to_review else "blue", "help": GLOSSARY["Incident"]},
+    {"label": "Compliance, 7 days", "value": "-" if k["compliance_pct"] is None else f"{k['compliance_pct']:.1f}%",
+     "sub": f"{k['total']} incidents, {k['critical']} critical", "tone": "green", "help": GLOSSARY["Compliance"]},
+    {"label": "Incident rate, 7 days", "value": "-" if rate is None else f"{rate:.2f}/h",
+     "sub": "per monitored person-hour", "tone": "blue", "help": GLOSSARY["Per person-hour"]},
+])
 
 left, right = st.columns([3, 2], gap="large")
 
@@ -87,7 +87,7 @@ with right:
         ("views/settings.py", ":material/settings:", "Camera and settings", (ROOT / "configs" / "local.yaml").exists()),
         ("views/zones.py", ":material/polyline:", "Restricted and hazard zones", bool(zone_names())),
         ("views/settings.py", ":material/model_training:", "PPE detection model", bool(c.get("models.ppe.weights"))),
-        ("views/live.py", ":material/videocam:", "Live monitoring", m["alive"]),
+        ("views/cameras.py", ":material/videocam:", "Live monitoring", m["alive"]),
     ]
     remaining = [s for s in steps if not s[3]]
     if remaining:

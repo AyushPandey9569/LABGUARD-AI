@@ -4,7 +4,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from common import GLOSSARY, cfg, date_filter, level_badge, page_header, store, zone_names
+from common import GLOSSARY, cameras, cfg, date_filter, level_badge, page_header, store, zone_names
 from labguard.reasoning.rules import RULE_REGISTRY
 from labguard.reports import analytics as an
 
@@ -13,7 +13,8 @@ LABELS = {rid: cls.label.capitalize() for rid, cls in RULE_REGISTRY.items()}
 zn = zone_names()
 
 # ------------------------------------------------------------------ filters
-f1, f2, f3, f4, f5 = st.columns([2, 3, 2, 2, 2])
+cam_names = {cm.id: cm.name for cm in cameras()}
+f1, f2, f3, f4, f5, f6 = st.columns([2, 3, 2, 2, 2, 2])
 with f1:
     start, end = date_filter("inc_dates")
 with f2:
@@ -24,9 +25,12 @@ with f4:
     zone = st.selectbox("Zone", [""] + list(zn), format_func=lambda z: zn.get(z, "All zones"))
 with f5:
     review = st.selectbox("Review", ["All", "Needs review", "Reviewed"])
+with f6:
+    cam_filter = st.selectbox("Camera", [""] + list(cam_names), format_func=lambda i: cam_names.get(i, "All cameras"))
 
 rows = store().events(start.timestamp(), end.timestamp(), types or None, levels or None, zone_id=zone or None,
-                      reviewed={"All": None, "Needs review": False, "Reviewed": True}[review])
+                      reviewed={"All": None, "Needs review": False, "Reviewed": True}[review],
+                      camera_id=cam_filter or None)
 df = an.events_frame(rows)
 
 # ------------------------------------------------------------------ counts
@@ -43,6 +47,8 @@ if df.empty:
 
 view = pd.DataFrame({
     "ID": df["id"], "Time": df["confirm_time"], "Violation": df["label"].str.capitalize(), "Person": df["track_id"],
+    "Camera": (df["camera_id"] if "camera_id" in df else pd.Series([None] * len(df))).map(
+        lambda i: cam_names.get(i or "cam1", i or "-")),
     "Zone": df["zone_ids"].fillna("").map(lambda s: ", ".join(zn.get(z, z) for z in s.split(",") if z) or "-"),
     "Level": df["peak_level"].astype(str), "Risk": df["peak_score"], "Duration (s)": df["duration_s"],
     "Status": df["status"].str.capitalize(), "Reviewed": df["reviewed_ts"].notna(),

@@ -14,6 +14,7 @@ import hashlib
 import json
 import logging
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -87,8 +88,10 @@ class IncidentManager:
         if dangling:
             log.info("Closed %d events left open by a previous run", dangling)
         # File/simulated sources carry their own clock (ts_offset); live sessions use the wall clock.
+        self.camera_id = str(cfg.get("camera.id") or "cam1")
+        self.camera_name = str(cfg.get("camera.name") or self.camera_id)
         self.session_id = self.store.start_session(source_desc, config_hash(cfg), frame_by_frame,
-                                                   start_ts=ts_offset or None)
+                                                   start_ts=ts_offset or None, camera_id=self.camera_id)
         self.db_ids: dict[int, int] = {}
         self.frames = 0
         self.person_seconds = 0.0
@@ -96,6 +99,10 @@ class IncidentManager:
         self._last_sync = 0.0
         self._last_purge = time.time()
         self._zones_mtime: float | None = None
+        self.stream_url: str | None = None
+        self.started_wall = time.time()
+        self.session_incidents = 0
+        self.recent: deque[dict[str, Any]] = deque(maxlen=60)  # live event stream for the Activity page
 
     # ------------------------------------------------------------------ helpers
     def _apply_retention(self) -> None:
@@ -155,6 +162,7 @@ class IncidentManager:
             "reopen_count": ev.reopen_count,
             "detail": ev.detail,
             "explanation": explain(ev, self._zone_names(ev), now),
+            "camera_id": self.camera_id,
         }
 
     def _save(self, ev: ViolationEvent, now: float, extra: dict[str, Any] | None = None) -> int:
@@ -192,6 +200,14 @@ class IncidentManager:
 
     def _handle(self, e: EngineEvent, result: FrameResult, frame: np.ndarray, now: float, wall: float) -> None:
         ev = e.event
+        self.recent.appendleft({
+            "ts": wall, "kind": e.kind.value, "rule": self.labels.get(ev.rule_id, ev.rule_id),
+            "camera": self.camera_name,
+            "person": "scene" if ev.track_id == SCENE_TRACK_ID else ev.track_id, "level": ev.level,
+            "score": ev.score, "detail": ev.detail, "duration_s": round(ev.duration(now), 1),
+        })
+        if e.kind is EngineEventKind.CONFIRMED:
+            self.session_incidents += 1
         if e.kind is EngineEventKind.CONFIRMED:
             extra: dict[str, Any] = {}
             person = next((p for p in result.persons if p.track_id == ev.track_id), None)
@@ -236,7 +252,49 @@ class IncidentManager:
                 for ev in sorted(result.active_events, key=lambda e: -e.score)
             ],
             "timings_ms": {k: round(v, 1) for k, v in result.timings_ms.items()},
+            "camera_id": self.camera_id,
+            "camera_name": self.camera_name,
+            "people": self._people(result),
+            "events": list(self.recent)[:30],
+            "stream_url": self.stream_url,
+            "started": self.started_wall,
+            "session_incidents": self.session_incidents,
         }
+
+    def _people(self, result: FrameResult) -> list[dict[str, Any]]:
+        """Per-person live state: activity, zone, PPE seen, items held, active violations."""
+        active_by_track: dict[int, list[ViolationEvent]] = {}
+        for ev in result.active_events:
+            active_by_track.setdefault(ev.track_id, []).append(ev)
+        ppe_classes = {"goggles": ("goggles", "no_goggles"), "lab coat": ("lab_coat", "no_lab_coat"),
+                       "gloves": ("gloves", "no_gloves")}
+        available = {it_cls for src in self.pipeline.item_sources for it_cls in src.canonical_classes}
+        out = []
+        for p in sorted(result.persons, key=lambda p: p.track_id):
+            seen = {it.detection.cls for it in p.items}
+            ppe = {}
+            for name, (yes, no) in ppe_classes.items():
+                if yes not in available and no not in available:
+                    ppe[name] = "not checked"
+                elif no in seen:
+                    ppe[name] = "missing"
+                elif yes in seen:
+                    ppe[name] = "worn"
+                else:
+                    ppe[name] = "not visible"
+            zones = [self.pipeline.zones.by_id(z) for z in sorted(p.zones | p.hand_zones)]
+            evs = sorted(active_by_track.get(p.track_id, []), key=lambda e: -e.score)
+            out.append({
+                "track": p.track_id,
+                "activity": p.activity or "In view",
+                "zones": [f"{z.name} ({z.type})" for z in zones if z is not None],
+                "holding": sorted(c.replace("_", "/") for c in seen & {"phone", "cup_bottle", "food"}),
+                "ppe": ppe,
+                "violations": [{"rule": self.labels.get(e.rule_id, e.rule_id), "level": e.level, "score": e.score,
+                                "duration_s": round(e.duration(result.ts), 1)} for e in evs],
+                "confidence": round(p.conf, 2),
+            })
+        return out
 
     def _apply_control(self, control: dict[str, Any]) -> None:
         if "practical_session" in control:
