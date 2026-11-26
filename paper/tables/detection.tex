@@ -1,4 +1,11 @@
 \begin{table}[t]\centering\caption{Per-class PPE detection results on the held-out validation split.}\label{tab:detection}
-\begin{tabular}{cccccc}\toprule
-\multicolumn{6}{c}{\textit{Pending: run evaluation/detection\_eval.py}}\\\bottomrule
-\end{tabular}\end{table}
+\small
+\begin{tabular}{lccccc}\toprule
+Class & P & R & F1 & mAP@.5 & mAP@.5:.95\\\midrule
+goggles & 0.868 & 0.791 & 0.828 & 0.819 & 0.493 \\
+no\_goggles & 0.918 & 0.884 & 0.901 & 0.936 & 0.681 \\
+gloves & 0.860 & 0.638 & 0.733 & 0.719 & 0.503 \\
+no\_gloves & 0.883 & 0.809 & 0.844 & 0.856 & 0.580 \\
+lab\_coat & 0.628 & 0.512 & 0.564 & 0.603 & 0.342 \\
+no\_lab\_coat & 0.883 & 0.924 & 0.903 & 0.943 & 0.766 \\
+\bottomrule\end{tabular}\end{table}

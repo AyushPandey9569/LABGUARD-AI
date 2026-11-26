@@ -8,14 +8,15 @@ V1_no_goggles:
   severity: 0.7
   t_confirm_s: 3
   requires: practical_session_mode
-  absence_as_violation: true
+  absence_as_violation: false  # trained model: no_goggles P=0.92 R=0.88, but goggles recall only 0.79
 
 V2_no_lab_coat:
   enabled: true
   severity: 0.5
   t_confirm_s: 5               # coat detection flickers when people turn
   requires: practical_session_mode
-  absence_as_violation: true
+  absence_as_violation: false  # trained model: lab_coat recall 0.51 (157 examples) -> absence is unreliable;
+                               # no_lab_coat is strong (P=0.88, R=0.92)
 
 V3_no_gloves:
   enabled: true

@@ -81,8 +81,13 @@ def test_restricted_zone_end_to_end(zones):
 
 def test_missing_goggles_then_put_on(zones):
     pl, persons, items = _pipeline(zones)
-    no_g = lambda: ([make_person(3, (1000, 100, 1200, 700))], [])  # head visible, no goggles
-    events, ts = run_frames(pl, persons, items, no_g, 4)
+    # absence alone is not a violation any more (goggles recall 0.79): head visible, nothing detected
+    nothing = lambda: ([make_person(3, (1000, 100, 1200, 700))], [])
+    events, ts = run_frames(pl, persons, items, nothing, 4)
+    assert not [e for e in events if e.event.rule_id == "V1_no_goggles"]
+    # an explicit no_goggles detection on the head is
+    no_g = lambda: ([make_person(3, (1000, 100, 1200, 700))], [Detection("no_goggles", 0.9, (1080, 120, 1120, 145))])
+    events, ts = run_frames(pl, persons, items, no_g, 4, start=ts)
     assert [e.event.rule_id for e in events if e.kind is EngineEventKind.CONFIRMED] == ["V1_no_goggles"]
 
     def with_g():
@@ -96,7 +101,8 @@ def test_missing_goggles_then_put_on(zones):
 def test_session_mode_off_disables_goggles(zones):
     pl, persons, items = _pipeline(zones)
     pl.practical_session = False
-    events, _ = run_frames(pl, persons, items, lambda: ([make_person(3, (1000, 100, 1200, 700))], []), 6)
+    no_g = lambda: ([make_person(3, (1000, 100, 1200, 700))], [Detection("no_goggles", 0.9, (1080, 120, 1120, 145))])
+    events, _ = run_frames(pl, persons, items, no_g, 6)
     assert not [e for e in events if e.event.rule_id == "V1_no_goggles"]
 
 
@@ -204,3 +210,17 @@ def test_drinking_from_bottle_at_face(zones):
                      Detection("goggles", 0.9, (1080, 120, 1120, 140))]
     events, _ = run_frames(pl, persons, items, drinking, 4)
     assert "V6_eat_drink" in [e.event.rule_id for e in events if e.kind is EngineEventKind.CONFIRMED]
+
+
+def test_exclusion_zone_ignores_people_inside_it():
+    import numpy as np
+    from labguard.zones import Zone, ZoneManager
+
+    zm = ZoneManager([Zone("X", "Toy shelf", "excluded", np.array([[1500, 0], [1920, 0], [1920, 1080], [1500, 1080]])),
+                      Zone("R", "Cabinet", "restricted", np.array([[1500, 0], [1920, 0], [1920, 1080], [1500, 1080]]))],
+                     (1920, 1080))
+    pl, persons, items = _pipeline(zm, classes=())
+    events, _ = run_frames(pl, persons, items, lambda: ([make_person(7, (1600, 300, 1800, 800))], []), 3)
+    assert events == []                                   # the "person" in the excluded area is ignored entirely
+    res = pl.process_observations([make_person(8, (200, 300, 400, 800))], [], 10.0)
+    assert [p.track_id for p in res.persons] == [8]       # people elsewhere are unaffected

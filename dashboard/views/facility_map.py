@@ -97,7 +97,8 @@ for app_cam in app_cams:
     fw, fh = zones_data.get("frame_size", [1280, 720])
     for z in zones_data["zones"]:
         poly = plan.project_zone(plan_cam, z["polygon"], (fw, fh))
-        color = {"restricted": "214,40,40", "hazard": "240,140,0"}.get(z["type"], "160,160,160")
+        color = {"restricted": "214,40,40", "hazard": "240,140,0", "excluded": "100,116,139"}.get(z["type"],
+                                                                                             "160,160,160")
         fig.add_trace(go.Scatter(x=poly[:, 0], y=poly[:, 1], mode="lines", fill="toself",
                                  fillcolor=f"rgba({color},0.22)", line=dict(color=f"rgba({color},0.9)", width=1.5),
                                  hoverinfo="text", text=f"{z.get('name', z['id'])} ({z['type']} zone)",

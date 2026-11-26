@@ -18,7 +18,8 @@ LEVEL_COLORS = {
     "HIGH": (0, 0, 255),
     "CRITICAL": (200, 0, 255),
 }
-ZONE_COLORS = {"restricted": (0, 0, 255), "hazard": (0, 165, 255), "general": (200, 200, 200)}
+ZONE_COLORS = {"restricted": (0, 0, 255), "hazard": (0, 165, 255), "general": (200, 200, 200),
+               "excluded": (120, 120, 120)}
 ITEM_COLORS = {
     "goggles": (80, 200, 80), "lab_coat": (80, 200, 80), "gloves": (80, 200, 80),
     "no_goggles": (0, 0, 255), "no_lab_coat": (0, 0, 255), "no_gloves": (0, 0, 255),

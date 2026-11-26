@@ -167,6 +167,12 @@ class LabGuardPipeline:
     ) -> FrameResult:
         """Everything after the neural networks. Pure Python, so it is unit-testable."""
         thr = self.kp_thr
+        excluded = self.zones.ids_of_type("excluded")
+        if excluded:
+            # Exclusion zones: anything standing in them is ignored entirely (posters, toys, mannequins, a
+            # rest area). Uses the box bottom-centre so it also works when no ankles are visible.
+            persons = [p for p in persons
+                       if not (self.zones.ids_at(((p.box[0] + p.box[2]) / 2, p.box[3])) & excluded)]
         for p in persons:
             p.regions, p.body_scale = geo.all_regions(p.keypoints, p.kp_conf, p.box, thr)
             p.foot_point = geo.foot_point(p.keypoints, p.kp_conf, p.box, thr)

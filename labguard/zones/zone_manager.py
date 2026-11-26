@@ -15,7 +15,7 @@ import numpy as np
 
 from labguard.types import Point
 
-ZONE_TYPES = ("restricted", "hazard", "general")
+ZONE_TYPES = ("restricted", "hazard", "general", "excluded")  # excluded: ignored (toys, posters, rest areas)
 
 
 @dataclass

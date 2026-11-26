@@ -19,11 +19,12 @@ cam_id = st.segmented_control("Camera", list(cam_names), default=cams[0].id, for
 cam = next(cm for cm in cams if cm.id == cam_id)
 zones_path = ROOT / cam.zones_file
 BG = live_dir(cam.id) / "zone_background.jpg"
-COLORS = {"restricted": (0, 0, 255), "hazard": (0, 165, 255), "general": (200, 200, 200)}
+COLORS = {"restricted": (0, 0, 255), "hazard": (0, 165, 255), "general": (200, 200, 200),
+          "excluded": (110, 110, 110)}
 HELP = {"restricted": "nobody may enter (V4)", "hazard": "gloves required, no phones (V3, V7)",
-        "general": "informational only"}
+        "general": "informational only", "excluded": "ignored: posters, toys, mannequins, rest areas"}
 DISPLAY_W = 960
-BADGE = {"restricted": "red", "hazard": "orange", "general": "gray"}
+BADGE = {"restricted": "red", "hazard": "orange", "general": "gray", "excluded": "gray"}
 
 
 def load_zones() -> dict:
