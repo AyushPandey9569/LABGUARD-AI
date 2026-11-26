@@ -4,7 +4,7 @@ opencv-python>=4.9
 numpy>=1.26
 pyyaml>=6.0
 pytest>=8.0
-# Phase 4-5 (evidence, dashboard, reports) - not needed yet:
-# streamlit>=1.38
-# plotly>=5.24
-# reportlab>=4.2
+# Dashboard (Phase 4-5). PDF reports use matplotlib, installed with ultralytics.
+streamlit>=1.38
+
+

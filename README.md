@@ -8,15 +8,32 @@ risk-scored safety events.
 
 ```powershell
 pip install -r requirements.txt          # PyTorch with CUDA must already be installed
-python -m pytest -q                      # 38 unit tests, no camera needed
+python -m pytest -q                      # 45 unit tests, no camera needed
 python tools/draw_zones.py --source 0    # draw restricted / hazard zones on your camera view
-python main.py                           # live webcam monitoring
+python main.py                           # live webcam monitoring (records incidents + evidence)
+streamlit run dashboard/app.py           # dashboard at http://localhost:8501 (second terminal)
 python main.py --source clip.mp4 --save outputs/annotated.mp4
 python main.py --frame-by-frame          # ablation baseline (no temporal reasoning)
+python tools/demo_data.py                # simulated 3-minute session to demo the dashboard without a camera
 ```
 
 The first run downloads `yolo11s-pose.pt` and `yolo11s.pt` (~20 MB each) from Ultralytics.
 Live keys: `q` quit, `p` toggle practical-session mode, `z` zones, `k` skeleton.
+
+## Incidents, evidence and privacy
+
+- Each confirmed violation is stored in SQLite (`data/labguard.db`) with a plain-English explanation,
+  its confidence history, a snapshot and a clip running from 5 s before to 5 s after confirmation
+  (WebM, about 0.3 MB).
+- Faces are blurred using the pose head keypoints before anything is shown, stored or sent to the
+  dashboard. There is no face detector and no face recognition.
+- Events and evidence older than `privacy.retention_days` (default 30) are deleted automatically.
+- Nothing leaves the machine unless `privacy.allow_network_alerts: true`. Even then, the optional
+  Telegram alert sends text only.
+- Dashboard tabs: Live feed, Incidents (filters, evidence, CSV), Analytics (KPIs, charts, location
+  heatmap), Zones (edit and hot-reload), Reports (PDF/CSV). The monitor and dashboard run as
+  separate processes and share data through `data/live/`, so reloading the dashboard never
+  interrupts monitoring.
 
 ## What works without a PPE model
 

@@ -1,0 +1,236 @@
+"""SQLite event store.
+
+Uses the standard-library sqlite3 module (no ORM) with WAL mode, so the
+monitor can write while the Streamlit dashboard reads. All timestamps are
+Unix epoch seconds.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import threading
+import time
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS sessions (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    start_ts        REAL NOT NULL,
+    end_ts          REAL,
+    source          TEXT,
+    config_hash     TEXT,
+    frame_by_frame  INTEGER DEFAULT 0,
+    frames          INTEGER DEFAULT 0,
+    person_seconds  REAL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS events (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id      INTEGER NOT NULL REFERENCES sessions(id),
+    engine_event_id INTEGER NOT NULL,
+    rule_id         TEXT NOT NULL,
+    label           TEXT,
+    track_id        INTEGER,
+    zone_ids        TEXT,
+    start_ts        REAL NOT NULL,
+    confirm_ts      REAL NOT NULL,
+    end_ts          REAL,
+    end_reason      TEXT,
+    status          TEXT NOT NULL,
+    score           INTEGER,
+    level           TEXT,
+    peak_score      INTEGER,
+    peak_level      TEXT,
+    mean_conf       REAL,
+    reopen_count    INTEGER DEFAULT 0,
+    detail          TEXT,
+    explanation     TEXT,
+    foot_x          REAL,
+    foot_y          REAL,
+    UNIQUE(session_id, engine_event_id)
+);
+CREATE INDEX IF NOT EXISTS idx_events_confirm ON events(confirm_ts);
+CREATE TABLE IF NOT EXISTS event_samples (
+    event_id   INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    ts         REAL NOT NULL,
+    confidence REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_samples_event ON event_samples(event_id);
+CREATE TABLE IF NOT EXISTS evidence (
+    event_id      INTEGER PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE,
+    snapshot_path TEXT,
+    clip_path     TEXT,
+    blurred       INTEGER DEFAULT 1,
+    created_ts    REAL
+);
+"""
+
+EVENT_FIELDS = (
+    "rule_id", "label", "track_id", "zone_ids", "start_ts", "confirm_ts", "end_ts", "end_reason", "status",
+    "score", "level", "peak_score", "peak_level", "mean_conf", "reopen_count", "detail", "explanation",
+    "foot_x", "foot_y",
+)
+
+
+class EventStore:
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._local = threading.local()
+        with self._conn() as c:
+            c.executescript(SCHEMA)
+
+    def _conn(self) -> sqlite3.Connection:
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = sqlite3.connect(self.path, timeout=10, check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA foreign_keys=ON")
+            self._local.conn = conn
+        return conn
+
+    def close(self) -> None:
+        conn = getattr(self._local, "conn", None)
+        if conn is not None:
+            conn.close()
+            self._local.conn = None
+
+    # ------------------------------------------------------------------ sessions
+    def start_session(self, source: str, config_hash: str, frame_by_frame: bool = False) -> int:
+        with self._conn() as c:
+            cur = c.execute(
+                "INSERT INTO sessions(start_ts, source, config_hash, frame_by_frame) VALUES (?,?,?,?)",
+                (time.time(), source, config_hash, int(frame_by_frame)),
+            )
+            return int(cur.lastrowid)
+
+    def update_session(self, session_id: int, frames: int, person_seconds: float, ended: bool = False) -> None:
+        with self._conn() as c:
+            c.execute(
+                "UPDATE sessions SET frames=?, person_seconds=?, end_ts=CASE WHEN ? THEN ? ELSE end_ts END "
+                "WHERE id=?",
+                (frames, person_seconds, int(ended), time.time(), session_id),
+            )
+
+    # ------------------------------------------------------------------ events
+    def upsert_event(self, session_id: int, engine_event_id: int, fields: dict[str, Any]) -> int:
+        # UPDATE first, INSERT only if the row is new: SQLite checks NOT NULL constraints on the
+        # INSERT half of an upsert, which would reject partial updates.
+        cols = [f for f in EVENT_FIELDS if f in fields]
+        values = [fields[f] for f in cols]
+        with self._conn() as c:
+            cur = c.execute(
+                f"UPDATE events SET {', '.join(f'{f}=?' for f in cols)} WHERE session_id=? AND engine_event_id=?",
+                (*values, session_id, engine_event_id),
+            )
+            if cur.rowcount == 0:
+                c.execute(
+                    f"INSERT INTO events(session_id, engine_event_id, {', '.join(cols)}) "
+                    f"VALUES (?, ?, {', '.join('?' * len(cols))})",
+                    (session_id, engine_event_id, *values),
+                )
+            row = c.execute(
+                "SELECT id FROM events WHERE session_id=? AND engine_event_id=?", (session_id, engine_event_id)
+            ).fetchone()
+        return int(row["id"])
+
+    def replace_samples(self, event_id: int, samples: Iterable[tuple[float, float]]) -> None:
+        with self._conn() as c:
+            c.execute("DELETE FROM event_samples WHERE event_id=?", (event_id,))
+            c.executemany(
+                "INSERT INTO event_samples(event_id, ts, confidence) VALUES (?,?,?)",
+                [(event_id, ts, conf) for ts, conf in samples],
+            )
+
+    def set_evidence(self, event_id: int, snapshot_path: str | None = None, clip_path: str | None = None,
+                     blurred: bool = True) -> None:
+        with self._conn() as c:
+            c.execute(
+                "INSERT INTO evidence(event_id, snapshot_path, clip_path, blurred, created_ts) VALUES (?,?,?,?,?) "
+                "ON CONFLICT(event_id) DO UPDATE SET "
+                "snapshot_path=COALESCE(excluded.snapshot_path, snapshot_path), "
+                "clip_path=COALESCE(excluded.clip_path, clip_path), blurred=excluded.blurred",
+                (event_id, snapshot_path, clip_path, int(blurred), time.time()),
+            )
+
+    def close_dangling(self) -> int:
+        """Mark events left ACTIVE by a crashed run as resolved."""
+        with self._conn() as c:
+            cur = c.execute(
+                "UPDATE events SET status='RESOLVED', end_reason='monitor_stopped', "
+                "end_ts=COALESCE(end_ts, confirm_ts) WHERE status='ACTIVE'"
+            )
+            return cur.rowcount
+
+    # ------------------------------------------------------------------ queries
+    def events(
+        self,
+        since: float | None = None,
+        until: float | None = None,
+        rule_ids: list[str] | None = None,
+        levels: list[str] | None = None,
+        status: str | None = None,
+        zone_id: str | None = None,
+        limit: int = 5000,
+    ) -> list[dict[str, Any]]:
+        sql = ("SELECT e.*, v.snapshot_path, v.clip_path FROM events e "
+               "LEFT JOIN evidence v ON v.event_id = e.id WHERE 1=1")
+        args: list[Any] = []
+        if since is not None:
+            sql += " AND e.confirm_ts >= ?"
+            args.append(since)
+        if until is not None:
+            sql += " AND e.confirm_ts < ?"
+            args.append(until)
+        if rule_ids:
+            sql += f" AND e.rule_id IN ({','.join('?' * len(rule_ids))})"
+            args += rule_ids
+        if levels:
+            sql += f" AND e.peak_level IN ({','.join('?' * len(levels))})"
+            args += levels
+        if status:
+            sql += " AND e.status = ?"
+            args.append(status)
+        if zone_id:
+            sql += " AND (',' || e.zone_ids || ',') LIKE ?"
+            args.append(f"%,{zone_id},%")
+        sql += " ORDER BY e.confirm_ts DESC LIMIT ?"
+        args.append(limit)
+        return [dict(r) for r in self._conn().execute(sql, args).fetchall()]
+
+    def samples(self, event_id: int) -> list[tuple[float, float]]:
+        rows = self._conn().execute(
+            "SELECT ts, confidence FROM event_samples WHERE event_id=? ORDER BY ts", (event_id,)
+        ).fetchall()
+        return [(r["ts"], r["confidence"]) for r in rows]
+
+    def sessions(self, since: float | None = None) -> list[dict[str, Any]]:
+        sql, args = "SELECT * FROM sessions", []
+        if since is not None:
+            sql += " WHERE COALESCE(end_ts, ?) >= ?"
+            args = [time.time(), since]
+        return [dict(r) for r in self._conn().execute(sql + " ORDER BY start_ts DESC", args).fetchall()]
+
+    def latest_event_id(self) -> int:
+        row = self._conn().execute("SELECT MAX(id) AS m FROM events").fetchone()
+        return int(row["m"] or 0)
+
+    # ------------------------------------------------------------------ retention
+    def purge_older_than(self, days: float) -> list[str]:
+        """Delete events (and their samples/evidence rows) older than ``days``.
+
+        Returns the evidence file paths so the caller can delete the files.
+        """
+        cutoff = time.time() - days * 86400
+        with self._conn() as c:
+            rows = c.execute(
+                "SELECT v.snapshot_path, v.clip_path FROM evidence v JOIN events e ON e.id = v.event_id "
+                "WHERE e.confirm_ts < ? AND e.status = 'RESOLVED'",
+                (cutoff,),
+            ).fetchall()
+            c.execute("DELETE FROM events WHERE confirm_ts < ? AND status = 'RESOLVED'", (cutoff,))
+            c.execute("DELETE FROM sessions WHERE end_ts IS NOT NULL AND end_ts < ? AND id NOT IN "
+                      "(SELECT DISTINCT session_id FROM events)", (cutoff,))
+        return [p for r in rows for p in (r["snapshot_path"], r["clip_path"]) if p]

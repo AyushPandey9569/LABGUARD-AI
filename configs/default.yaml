@@ -68,13 +68,27 @@ evidence:
   dir: data/evidence
   clip_pre_s: 5
   clip_post_s: 5
+  fps: 10                      # evidence clip frame rate (ring buffer is JPEG-encoded)
 
 privacy:
-  blur_faces: true
-  retention_days: 30
+  blur_faces: true             # blur faces in the live view, dashboard feed and all stored evidence
+  blur_method: gaussian        # gaussian | pixelate
+  retention_days: 30           # events + evidence files older than this are deleted automatically
+  allow_network_alerts: false  # master switch: nothing leaves this machine unless true
+
+alerts:
+  sound: true
+  min_level_for_sound: HIGH
+  telegram:
+    enabled: false             # also requires privacy.allow_network_alerts: true; sends text only
+    min_level: CRITICAL
+    bot_token: ""
+    chat_id: ""
 
 storage:
   db_path: data/labguard.db
+
+live_dir: data/live            # latest frame + status for the dashboard, control file back
 
 # Class maps: model class name (case/space/dash-insensitive) -> canonical LabGuard class.
 # Edit the "ppe" map so it matches the class names of the dataset you train on.

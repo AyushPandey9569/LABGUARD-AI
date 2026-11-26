@@ -6,7 +6,9 @@ __pycache__/
 *.engine
 runs/
 data/evidence/
-data/*.db
+data/*.db*
 data/datasets/
 outputs/
 .venv/
+data/live/
+.claude/settings.local.json

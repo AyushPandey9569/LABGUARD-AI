@@ -19,8 +19,10 @@ from pathlib import Path
 import cv2
 
 from labguard.config import load_config
+from labguard.incidents import IncidentManager
 from labguard.ingestion import VideoSource
 from labguard.pipeline import build_pipeline
+from labguard.privacy.blur import blur_faces
 from labguard.reasoning.temporal import EngineEventKind
 from labguard.types import SCENE_TRACK_ID
 from labguard.visualization.overlay import render
@@ -36,6 +38,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--no-show", action="store_true", help="do not open a window")
     ap.add_argument("--max-frames", type=int, default=0, help="stop after N processed frames")
     ap.add_argument("--frame-by-frame", action="store_true", help="disable temporal reasoning (baseline)")
+    ap.add_argument("--no-record", action="store_true", help="do not write events/evidence to the database")
     return ap.parse_args()
 
 
@@ -65,6 +68,14 @@ def main() -> None:
         reconnect_s=float(cfg.get("source.reconnect_seconds", 5)),
     )
 
+    incidents = None if args.no_record else IncidentManager(
+        cfg, pipeline, f"{src_type}:{uri}",
+        ts_offset=time.time() if src_type == "file" else 0.0,  # file time -> wall clock
+        frame_by_frame=args.frame_by_frame,
+    )
+    blur = bool(cfg.get("privacy.blur_faces", True))
+    blur_method = str(cfg.get("privacy.blur_method", "gaussian"))
+
     writer: cv2.VideoWriter | None = None
     show_zones, show_skel = True, True
     fps, last = 0.0, time.perf_counter()
@@ -90,8 +101,12 @@ def main() -> None:
             fps = 0.9 * fps + 0.1 * (1.0 / max(now - last, 1e-6)) if fps else 1.0 / max(now - last, 1e-6)
             last = now
 
-            vis = render(pkt.frame, result, pipeline.zones, labels, fps, pipeline.practical_session,
+            # Blur first, then annotate: labels stay readable, faces never reach disk or the dashboard.
+            base = blur_faces(pkt.frame, result.persons, blur_method) if blur else pkt.frame
+            vis = render(base, result, pipeline.zones, labels, fps, pipeline.practical_session,
                          show_zones, show_skel)
+            if incidents is not None:
+                incidents.on_frame(result, vis, fps)
             if args.save:
                 if writer is None:
                     Path(args.save).parent.mkdir(parents=True, exist_ok=True)
@@ -122,8 +137,12 @@ def main() -> None:
         pass
     finally:
         source.stop()
-        for e in pipeline.shutdown(ts):
+        final_events = pipeline.shutdown(ts)
+        for e in final_events:
             log.info("Closed open event #%d %s at shutdown", e.event.event_id, labels.get(e.event.rule_id))
+        if incidents is not None:
+            incidents.close(final_events, ts)
+            log.info("Session %d saved to %s", incidents.session_id, cfg.get("storage.db_path"))
         if writer is not None:
             writer.release()
         cv2.destroyAllWindows()
