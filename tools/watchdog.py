@@ -124,7 +124,11 @@ def main() -> None:
             store.add_system_event(i.kind, i.severity, i.message, i.camera_id)
         for i in recovered:
             log.info("Recovered: %s", i.key)
-            store.add_system_event("recovered", "info", f"Resolved: {i.message}", i.camera_id)
+            what = {"camera_offline": "camera back online", "low_fps": "frame rate back to normal",
+                    "disk_low": "disk space back above the minimum", "gpu_hot": "GPU temperature back to normal"
+                    }.get(i.kind, i.kind.replace("_", " ") + " cleared")
+            store.add_system_event("recovered", "info", f"Resolved: {what}"
+                                   + (f" ({i.camera_id})" if i.camera_id else "") + ".", i.camera_id)
         (LIVE / "health.json").write_text(json.dumps({
             "updated": now, "issues": [i.__dict__ for i in issues],
             "restarts_last_hour": {k: len([t for t in v if now - t < 3600]) for k, v in restarts.items()},
