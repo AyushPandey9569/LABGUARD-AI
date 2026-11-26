@@ -129,6 +129,16 @@ def test_fall_detection_is_critical(zones):
     assert falls and falls[0].level == "CRITICAL"
 
 
+def test_close_up_head_and_shoulders_is_not_a_fall(zones):
+    """Regression: sitting at a laptop webcam gives a wide head-and-shoulders box."""
+    pl, persons, items = _pipeline(zones, classes=())
+    box = (100, 100, 1200, 720)  # w/h = 1.77, cut off by the frame bottom (real case was 1.5-1.6)
+    hidden = (11, 12, 13, 14, 15, 16)  # hips, knees, ankles out of view
+    kps = upright_keypoints((400, 100, 900, 1300))  # a big upright person, mostly off-frame
+    events, _ = run_frames(pl, persons, items, lambda: ([make_person(1, box, kps=kps, hidden=hidden)], []), 5)
+    assert not [e for e in events if e.event.rule_id == "V8_fall"]
+
+
 def test_running_detected_walking_not(zones):
     pl, persons, items = _pipeline(zones, classes=())
     state = {"x": 1000.0}

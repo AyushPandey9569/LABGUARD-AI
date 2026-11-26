@@ -3,6 +3,7 @@ ultralytics>=8.3.0
 opencv-python>=4.9
 numpy>=1.26
 pyyaml>=6.0
+lap>=0.5.12                 # ByteTrack assignment solver (Ultralytics would auto-install it)
 pytest>=8.0
 # Dashboard (Phase 4-5). PDF reports use matplotlib, installed with ultralytics.
 streamlit>=1.38

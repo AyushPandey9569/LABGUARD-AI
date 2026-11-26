@@ -3,9 +3,9 @@
 
 source:
   type: webcam                 # webcam | file | rtsp
-  uri: 0                       # webcam index, file path, or rtsp:// URL
-  width: 1920                  # 1080p: at 5 m a head is ~50 px tall; 720p is too small for goggles
-  height: 1080
+  uri: 1                       # 1 = laptop's built-in "ACER HD User Facing" webcam (0 is the virtual "SEC Camera")
+  width: 1280                  # built-in webcam maxes out at 1280x720 @ 30 FPS
+  height: 720                  # (an external 1080p webcam is better for benches ~5 m away)
   process_every_n_frames: 1    # 4050 handles every frame; raise to 2 on CPU
   reconnect_seconds: 5
 
@@ -15,12 +15,12 @@ half_precision: true           # FP16 on GPU (ignored on CPU)
 models:
   pose:                        # finds + tracks people and gives 17 COCO keypoints
     weights: yolo11s-pose.pt
-    imgsz: 960
+    imgsz: 640                 # 640 suits the 720p laptop webcam; use 960 for a 1080p camera ~5 m away
     conf: 0.35
     keypoint_conf: 0.50        # keypoints below this count as "not visible"
   objects:                     # pretrained COCO model: phone, cup/bottle, food
     weights: yolo11s.pt
-    imgsz: 960
+    imgsz: 640                 # 960 helps small phones/cups at a distance, at ~2x the cost
     conf: 0.30
     class_map: coco
   ppe:                         # your fine-tuned PPE model (see training/train.py); null disables V1-V3

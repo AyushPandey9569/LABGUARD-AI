@@ -250,7 +250,12 @@ class Fall(Rule):
         aspect = (x2 - x1) / max(1.0, y2 - y1)
         angle = torso_angle_deg(person.keypoints, person.kp_conf, thr)
         if angle is None:
-            if aspect >= float(self.params.get("fallback_aspect_ratio", 1.5)):
+            # Box shape alone is only trusted when the lower body is visible. A head-and-shoulders
+            # close-up (e.g. someone sitting at a laptop webcam) is also wider than tall.
+            from labguard.pose.geometry import L_ANKLE, L_HIP, L_KNEE, R_ANKLE, R_HIP, R_KNEE, visible
+
+            lower = visible(person.kp_conf, (L_HIP, R_HIP, L_KNEE, R_KNEE, L_ANKLE, R_ANKLE), thr)
+            if len(lower) >= 2 and aspect >= float(self.params.get("fallback_aspect_ratio", 1.5)):
                 return Signal(True, 0.5, f"Person lying down (box w/h {aspect:.1f})")
             return NOT_OBSERVABLE
         if angle >= float(self.params.get("torso_angle_deg", 60)) and aspect >= float(

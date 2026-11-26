@@ -1,7 +1,7 @@
 """Draw zone polygons on a frame from your camera and save them to configs/zones.json.
 
-    python tools/draw_zones.py                 # grab a frame from webcam 0
-    python tools/draw_zones.py --source 1
+    python tools/draw_zones.py                 # grab a frame from the configured camera
+    python tools/draw_zones.py --source 0
     python tools/draw_zones.py --source lab_clip.mp4
 
 Mouse: left-click adds a point, right-click removes the last point.
@@ -21,7 +21,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from labguard.config import PROJECT_ROOT  # noqa: E402
+from labguard.config import PROJECT_ROOT, load_config  # noqa: E402
 from labguard.zones import Zone, ZoneManager  # noqa: E402
 from labguard.zones.zone_manager import ZONE_TYPES  # noqa: E402
 
@@ -49,10 +49,11 @@ def grab_frame(source: str, width: int, height: int) -> np.ndarray:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--source", default="0")
+    cfg = load_config()
+    ap.add_argument("--source", default=str(cfg.get("source.uri", 0)), help="default: source.uri from config")
     ap.add_argument("--out", default=str(PROJECT_ROOT / "configs" / "zones.json"))
-    ap.add_argument("--width", type=int, default=1920)
-    ap.add_argument("--height", type=int, default=1080)
+    ap.add_argument("--width", type=int, default=int(cfg.get("source.width", 1280)))
+    ap.add_argument("--height", type=int, default=int(cfg.get("source.height", 720)))
     args = ap.parse_args()
 
     frame = grab_frame(args.source, args.width, args.height)
