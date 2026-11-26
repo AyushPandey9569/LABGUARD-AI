@@ -191,10 +191,36 @@ def page_header(title: str, subtitle: str | None = None) -> None:
     status = chip("Monitoring", "green") if m["alive"] else chip("Not monitoring", "gray")
     if active:
         status += " " + chip(f"{active} active violation{'s' if active > 1 else ''}", "red")
+    pending = to_review_count()
+    if pending:
+        status += " " + chip(f"{pending} to review", "amber")
     sub = f"<div class='lg-sub'>{esc(subtitle)}</div>" if subtitle else ""
     st.markdown(f"<div class='lg-header'><div><h1 class='lg-title'>{esc(title)}</h1>{sub}</div>"
                 f"<div class='lg-header-right'>{status}<span class='lg-time'>{datetime.now():%a %d %b, %H:%M}"
                 f"</span></div></div>", unsafe_allow_html=True)
+
+
+@st.cache_data(ttl=5, show_spinner=False)
+def to_review_count() -> int:
+    """Unreviewed high/critical incidents in the last 7 days (shown in every page header)."""
+    since = time.time() - 7 * 86400
+    return len(store().events(since=since, levels=["HIGH", "CRITICAL"], reviewed=False))
+
+
+@st.cache_data(show_spinner=False, max_entries=2000)
+def thumbnail(path: str | None, width: int = 168) -> str | None:
+    """Small JPEG data URI of an evidence snapshot, for tables."""
+    import base64
+
+    if not isinstance(path, str) or not Path(path).exists():
+        return None
+    img = cv2.imread(path)
+    if img is None:
+        return None
+    h, w = img.shape[:2]
+    small = cv2.resize(img, (width, int(h * width / w)), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 70])
+    return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode() if ok else None
 
 
 def app_css() -> str:

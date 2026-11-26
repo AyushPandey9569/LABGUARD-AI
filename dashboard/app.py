@@ -21,12 +21,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 st.set_page_config(page_title="LabGuard AI", page_icon=":material/shield:", layout="wide",
                    initial_sidebar_state="expanded")
 
-from common import (app_css, audit, cfg, current_user, health, monitor_status, store,  # noqa: E402
-                    zone_names)
+from common import (ROOT, allowed, app_css, audit, cameras, cfg, chip, current_user, esc, health,  # noqa: E402
+                    job_running, level_chip, monitor_status, start_job, store, zone_names)
+from labguard.health import read_desired  # noqa: E402
 from labguard.security import Accounts, can  # noqa: E402
 
 st.markdown(app_css(), unsafe_allow_html=True)
 accounts = Accounts(store())
+
+# Resume cameras that were running before LabGuard was closed (does not wait for a sign-in):
+# the watchdog restarts every camera that was left in the "running" state.
+if any(read_desired(ROOT / "data" / "live" / "desired.json").values()) and not job_running("watchdog"):
+    start_job("watchdog", [str(ROOT / "tools" / "watchdog.py")])
 
 LOGO = ("<div style='width:44px;height:44px;border-radius:12px;background:linear-gradient(135deg,#2563eb,#60a5fa);"
         "display:flex;align-items:center;justify-content:center;margin:0 auto .8rem auto'>"
@@ -101,6 +107,7 @@ if can(role, "configure"):
         st.Page(f"{V}/users.py", title="Users and audit", icon=":material/admin_panel_settings:"),
         st.Page(f"{V}/settings.py", title="Settings", icon=":material/settings:"),
     ]
+pages["Support"] = [st.Page(f"{V}/help.py", title="Help", icon=":material/help:")]
 
 with st.sidebar:
     st.markdown(
@@ -148,6 +155,81 @@ with st.sidebar:
                    f"Face blur: {'on' if c.get('privacy.blur_faces') else 'off'} · "
                    f"Retention: {c.get('privacy.retention_days')} days  \n"
                    "Video and analysis stay on this computer.")
-    st.caption("LabGuard AI 1.2")
+    st.caption("LabGuard AI 1.3")
+
+
+
+# ------------------------------------------------------------------ pop-up alert for serious incidents
+def _beep_wav() -> bytes:
+    import io
+    import math
+    import struct
+    import wave
+
+    rate, buf = 16000, io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1), w.setsampwidth(2), w.setframerate(rate)
+        frames = b""
+        for tone in (880, 0, 880, 0, 1175):
+            for i in range(int(rate * 0.12)):
+                v = int(9000 * math.sin(2 * math.pi * tone * i / rate)) if tone else 0
+                frames += struct.pack("<h", v)
+        w.writeframes(frames)
+    return buf.getvalue()
+
+
+@st.dialog("Safety alert", width="large")
+def alert_dialog(ev: dict) -> None:
+    import base64
+
+    cams = {c.id: c.name for c in cameras()}
+    when = __import__("datetime").datetime.fromtimestamp(ev["confirm_ts"])
+    st.markdown(f"<div style='display:flex;gap:.6rem;align-items:center'>{level_chip(ev['peak_level'])}"
+                f"<span style='font-size:1.25rem;font-weight:650'>{esc(str(ev['label']).capitalize())}</span>"
+                f"<span class='lg-muted'>risk {ev['peak_score']} · {esc(cams.get(ev.get('camera_id') or 'cam1', '-'))}"
+                f" · {when:%H:%M:%S}</span></div>", unsafe_allow_html=True)
+    st.write(ev.get("explanation") or "")
+    snap = ev.get("snapshot_path")
+    if isinstance(snap, str) and Path(snap).exists():
+        st.image(snap)
+    st.html("<audio autoplay src='data:audio/wav;base64," + base64.b64encode(_beep_wav()).decode() + "'></audio>")
+    c1, c2, c3 = st.columns(3)
+    if allowed("review"):
+        if c1.button("Confirm violation", icon=":material/task_alt:", type="primary", width="stretch"):
+            store().set_review(ev["id"], "confirmed from alert", verdict="confirmed",
+                               reviewer=current_user().get("username"))
+            audit("incident_confirmed", f"incident {ev['id']} (alert)")
+            st.rerun()
+        if c2.button("Not a violation", icon=":material/block:", width="stretch"):
+            store().set_review(ev["id"], "rejected from alert", verdict="false_alarm",
+                               reviewer=current_user().get("username"))
+            audit("incident_false_alarm", f"incident {ev['id']} (alert)")
+            st.rerun()
+    if c3.button("Later", icon=":material/schedule:", width="stretch"):
+        st.rerun()
+
+
+if "alert_since" not in st.session_state:  # alert only for incidents after this sign-in
+    import time as _t
+
+    st.session_state.alert_since = _t.time()
+    st.session_state.alerted = set()
+
+
+@st.fragment(run_every=2.0)
+def alert_watch() -> None:
+    new = [e for e in store().events(since=st.session_state.alert_since, levels=["HIGH", "CRITICAL"], reviewed=False)
+           if e["id"] not in st.session_state.alerted]
+    if new:
+        ev = max(new, key=lambda e: (e["peak_level"] == "CRITICAL", e["confirm_ts"]))
+        st.session_state.alerted |= {e["id"] for e in new}
+        st.session_state.pending_alert = ev
+        st.rerun(scope="app")
+
+
+with st.sidebar:
+    alert_watch()
+if st.session_state.get("pending_alert"):
+    alert_dialog(st.session_state.pop("pending_alert"))
 
 st.navigation(pages).run()

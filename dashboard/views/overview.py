@@ -4,7 +4,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from common import (GLOSSARY, ROOT, allowed, banner, cfg, health, kpi_cards, monitor_status, page_header, safety_status,
+from common import (GLOSSARY, ROOT, allowed, banner, cfg, chip, esc, health, live_video, kpi_cards, monitor_status, page_header, safety_status,
                     store, zone_names)
 from labguard.reports import analytics as an
 
@@ -55,6 +55,20 @@ kpi_cards([
      "sub": "-" if rate is None else f"{rate:.2f} incidents / person-hour", "tone": "green",
      "help": GLOSSARY["Compliance"], "icon": "shield"},
 ])
+
+# ------------------------------------------------------------------ live camera strip
+live_cams = [c for c in m["per_camera"] if c["alive"]]
+if live_cams:
+    strip = st.columns(min(4, len(live_cams)) if len(live_cams) > 1 else [1, 1, 1, 1][:2], gap="small")
+    for col, s_ in zip(strip, live_cams[:4]):
+        with col:
+            n_act = len(s_.get("active", []))
+            st.markdown(f"<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:.3rem'>"
+                        f"<b>{esc(s_.get('camera_name', s_['camera_id']))}</b>"
+                        f"<span>{chip(f'{n_act} active', 'red') if n_act else chip('Clear', 'green')}</span></div>",
+                        unsafe_allow_html=True)
+            live_video(s_.get("stream_url"), height=210)
+    st.write("")
 
 left, right = st.columns([3, 2], gap="large")
 

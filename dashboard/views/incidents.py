@@ -5,7 +5,7 @@ import pandas as pd
 import streamlit as st
 
 from common import (GLOSSARY, ROOT, allowed, audit, cameras, cfg, chip, current_user, date_filter, esc,
-                    level_badge, page_header, store, zone_names)
+                    level_badge, page_header, store, thumbnail, zone_names)
 from labguard.reasoning.rules import RULE_REGISTRY
 from labguard.reports import analytics as an
 
@@ -49,6 +49,7 @@ if df.empty:
     st.stop()
 
 view = pd.DataFrame({
+    "Snapshot": [thumbnail(x) for x in df["snapshot_path"]],
     "ID": df["id"], "Time": df["confirm_time"], "Violation": df["label"].str.capitalize(), "Person": df["track_id"],
     "Camera": (df["camera_id"] if "camera_id" in df else pd.Series([None] * len(df))).map(
         lambda i: cam_names.get(i or "cam1", i or "-")),
@@ -59,8 +60,10 @@ view = pd.DataFrame({
         {"confirmed": "Confirmed", "false_alarm": "Not a violation"}).fillna("To review"),
 })
 sel = st.dataframe(view, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
-                   height=min(420, 38 + 35 * len(view)),
-                   column_config={"Duration (s)": st.column_config.NumberColumn(format="%.0f"),
+                   height=min(560, 40 + 65 * len(view)),
+                   row_height=64,
+                   column_config={"Snapshot": st.column_config.ImageColumn("Snapshot", width="small"),
+                                  "Duration (s)": st.column_config.NumberColumn(format="%.0f"),
                                   "Risk": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%d",
                                                                           help=GLOSSARY["Risk score"]),
                                   "Time": st.column_config.DatetimeColumn(format="DD MMM YYYY, HH:mm:ss")})
