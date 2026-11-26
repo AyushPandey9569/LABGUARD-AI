@@ -84,7 +84,7 @@ def main() -> None:
     ap.add_argument("--source", default=str(cfg.get("source.uri", 1)))
     ap.add_argument("--devices", nargs="+", default=["cuda:0", "cpu"])
     ap.add_argument("--frames", type=int, default=300)
-    ap.add_argument("--out", default="outputs/eval")
+    ap.add_argument("--out", default=str(Path(__file__).resolve().parent.parent / "outputs" / "eval"))
     args = ap.parse_args()
 
     rows = []

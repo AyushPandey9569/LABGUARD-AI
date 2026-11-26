@@ -147,20 +147,30 @@ def write_report(results, out: Path, hours: float, n_clips: int, unavailable: se
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     ap = argparse.ArgumentParser()
-    ap.add_argument("--clips", default="data/clips")
+    root = Path(__file__).resolve().parent.parent  # paths work from any working directory
+    ap.add_argument("--clips", default=str(root / "data" / "clips"))
     ap.add_argument("--gt", default=None, help="default: <clips>/ground_truth.csv")
     ap.add_argument("--modes", nargs="+", default=list(ABLATION_MODES))
     ap.add_argument("--tol", type=float, default=2.0, help="seconds of slack when matching events")
     ap.add_argument("--config", default=None)
-    ap.add_argument("--out", default="outputs/eval")
+    ap.add_argument("--out", default=str(root / "outputs" / "eval"))
     args = ap.parse_args()
 
     cfg = load_config(args.config)
     clip_dir = Path(args.clips)
+    how = ("Record clips first, e.g.:\n"
+           "    python tools/record_clips.py --scenario goggles_removed\n"
+           "(press r to start/stop, 1-9 to mark when violation V1-V9 starts and ends)")
+    if not clip_dir.is_dir():
+        sys.exit(f"No clip folder yet: {clip_dir}\n{how}")
     clips = sorted(p for p in clip_dir.iterdir() if p.suffix.lower() in VIDEO_EXT)
     if not clips:
-        sys.exit(f"No clips in {clip_dir} - record some with tools/record_clips.py")
-    gts = load_ground_truth(args.gt or clip_dir / "ground_truth.csv")
+        sys.exit(f"No video clips in {clip_dir}\n{how}")
+    gt_path = Path(args.gt) if args.gt else clip_dir / "ground_truth.csv"
+    if not gt_path.exists():
+        sys.exit(f"No ground truth file {gt_path}.\nIt is written by tools/record_clips.py when you mark violations "
+                 "with keys 1-9; clips with no violations at all still need it (record one violation clip).")
+    gts = load_ground_truth(gt_path)
     results, caches = run(clips, gts, cfg, args.modes, args.tol)
 
     from labguard.reasoning.rules import build_rules

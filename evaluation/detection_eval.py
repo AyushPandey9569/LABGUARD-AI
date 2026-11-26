@@ -15,15 +15,19 @@ from pathlib import Path
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--weights", default="models/labguard_ppe.pt")
-    ap.add_argument("--data", default="data/datasets/labguard_ppe/data.yaml")
+    root = Path(__file__).resolve().parent.parent
+    ap.add_argument("--weights", default=str(root / "models" / "labguard_ppe.pt"))
+    ap.add_argument("--data", default=str(root / "data" / "datasets" / "labguard_ppe" / "data.yaml"))
     ap.add_argument("--split", default="val")
     ap.add_argument("--imgsz", type=int, default=640)
-    ap.add_argument("--out", default="outputs/eval")
+    ap.add_argument("--out", default=str(root / "outputs" / "eval"))
     args = ap.parse_args()
 
     from ultralytics import YOLO
 
+    if not Path(args.weights).exists():
+        raise SystemExit(f"No trained model at {args.weights} - run python training/train.py first "
+                         "(training in progress writes it when it finishes).")
     model = YOLO(args.weights)
     m = model.val(data=args.data, split=args.split, imgsz=args.imgsz, plots=True, project=args.out,
                   name="detection_plots", exist_ok=True, verbose=False)
