@@ -19,6 +19,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from labguard.cameras import CameraConfig, camera_list, get_camera  # noqa: E402
+from labguard.health import write_desired  # noqa: E402
+from labguard.security import can  # noqa: E402
 from labguard.config import load_config  # noqa: E402
 from labguard.storage.db import EventStore  # noqa: E402
 from labguard.storage.live_state import LiveState  # noqa: E402
@@ -27,6 +29,38 @@ from labguard.zones import ZoneManager  # noqa: E402
 LEVEL_COLORS = {"LOW": "#e0b000", "MEDIUM": "#f08c00", "HIGH": "#d62828", "CRITICAL": "#9d0191"}
 _BADGE = {"LOW": "blue", "MEDIUM": "orange", "HIGH": "red", "CRITICAL": "violet"}
 LOGS = ROOT / "data" / "logs"
+DESIRED = ROOT / "data" / "live" / "desired.json"
+
+
+# --------------------------------------------------------------------- current user, permissions, audit
+def current_user() -> dict:
+    return st.session_state.get("user") or {}
+
+
+def allowed(permission: str) -> bool:
+    return can(current_user().get("role"), permission)
+
+
+def require(permission: str) -> None:
+    """Stop the page with a clear message when the signed-in user lacks ``permission``."""
+    if not allowed(permission):
+        st.warning("Your role does not have access to this page. Ask an administrator.", icon=":material/lock:")
+        st.stop()
+
+
+def audit(action: str, detail: str = "") -> None:
+    store().audit(current_user().get("username"), action, detail)
+
+
+def health() -> dict:
+    """Latest watchdog snapshot plus whether the watchdog is running."""
+    try:
+        h = json.loads((ROOT / "data" / "live" / "health.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        h = {"issues": []}
+    h["watchdog"] = job_running("watchdog")
+    h["fresh"] = h["watchdog"] and time.time() - h.get("updated", 0) < 30
+    return h
 
 
 def level_badge(level: str) -> str:
@@ -39,12 +73,38 @@ def state_badge(on: bool, on_text: str = "Running", off_text: str = "Stopped") -
 
 
 # --------------------------------------------------------------------- design system (HTML components)
-TONES = {  # accent, soft background, text
-    "blue": ("#2563eb", "#eff6ff", "#1d4ed8"), "green": ("#16a34a", "#ecfdf3", "#15803d"),
-    "amber": ("#d97706", "#fffbeb", "#b45309"), "red": ("#dc2626", "#fef2f2", "#b91c1c"),
-    "violet": ("#7c3aed", "#f5f3ff", "#6d28d9"), "gray": ("#64748b", "#f1f5f9", "#475569"),
+# Accent, light-theme background, light-theme text. Dark theme derives translucent backgrounds.
+TONES = {
+    "blue": ("#3b82f6", "#eff6ff", "#1d4ed8"), "green": ("#22c55e", "#ecfdf3", "#15803d"),
+    "amber": ("#f59e0b", "#fffbeb", "#b45309"), "red": ("#ef4444", "#fef2f2", "#b91c1c"),
+    "violet": ("#8b5cf6", "#f5f3ff", "#6d28d9"), "gray": ("#94a3b8", "#f1f5f9", "#475569"),
 }
+DARK_TEXT = {"blue": "#93c5fd", "green": "#86efac", "amber": "#fcd34d", "red": "#fca5a5", "violet": "#c4b5fd",
+             "gray": "#cbd5e1"}
 LEVEL_TONE = {"LOW": "blue", "MEDIUM": "amber", "HIGH": "red", "CRITICAL": "violet"}
+
+# Outline icons (24x24, stroke = currentColor), in the style of modern icon sets.
+ICONS = {
+    "camera": "<path d='M3 7h11a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z'/>"
+              "<path d='M16 10.5 22 7v10l-6-3.5'/>",
+    "users": "<circle cx='9' cy='8' r='3.2'/><path d='M3 20c0-3.3 2.7-5.2 6-5.2s6 1.9 6 5.2'/>"
+             "<circle cx='17.2' cy='9' r='2.4'/><path d='M16.5 14.6c2.6.2 4.5 1.8 4.5 4.4'/>",
+    "alert": "<path d='M12 3 2 20h20L12 3z'/><path d='M12 10v4.5'/><path d='M12 17.5h.01'/>",
+    "shield": "<path d='M12 2.5 4.5 5.5v5.6c0 4.7 3.2 8.9 7.5 10.4 4.3-1.5 7.5-5.7 7.5-10.4V5.5L12 2.5z'/>"
+              "<path d='m8.8 12 2.2 2.2 4.3-4.4'/>",
+    "pulse": "<path d='M2 12h4.5l2.5-7 5 14 2.5-7H22'/>",
+    "clock": "<circle cx='12' cy='12' r='9'/><path d='M12 7v5l3.2 2'/>",
+    "inbox": "<path d='M4 4h16v11H4z'/><path d='M4 15h4.5l1.5 2.5h4l1.5-2.5H20'/>",
+    "gauge": "<path d='M4.5 18a9 9 0 1 1 15 0'/><path d='m12 13 4-4.5'/>",
+    "bell": "<path d='M6 9a6 6 0 1 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9z'/><path d='M10 20a2.2 2.2 0 0 0 4 0'/>",
+}
+
+
+def is_dark() -> bool:
+    try:
+        return st.context.theme.type == "dark"
+    except AttributeError:
+        return False
 
 
 def esc(text: object) -> str:
@@ -53,34 +113,63 @@ def esc(text: object) -> str:
     return html.escape(str(text))
 
 
-def chip(text: str, tone: str = "gray") -> str:
+def icon(name: str, size: int = 18) -> str:
+    return (f"<svg width='{size}' height='{size}' viewBox='0 0 24 24' fill='none' stroke='currentColor' "
+            f"stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'>{ICONS.get(name, '')}</svg>")
+
+
+def _tone(tone: str) -> tuple[str, str, str]:
     a, bg, fg = TONES.get(tone, TONES["gray"])
-    return f"<span class='lg-chip' style='background:{bg};color:{fg};border-color:{a}33'>{esc(text)}</span>"
+    if is_dark():
+        return a, f"{a}26", DARK_TEXT.get(tone, "#cbd5e1")
+    return a, bg, fg
+
+
+def chip(text: str, tone: str = "gray") -> str:
+    a, bg, fg = _tone(tone)
+    return f"<span class='lg-chip' style='background:{bg};color:{fg};border-color:{a}40'>{esc(text)}</span>"
 
 
 def level_chip(level: str) -> str:
     return chip(str(level).capitalize(), LEVEL_TONE.get(str(level), "gray"))
 
 
+def sparkline(values: list[float], color: str, w: int = 92, h: int = 28) -> str:
+    if len(values) < 2 or max(values) == min(values) == 0:
+        return ""
+    lo, hi = min(values), max(values)
+    span = (hi - lo) or 1
+    pts = [(i * w / (len(values) - 1), h - 3 - (v - lo) / span * (h - 6)) for i, v in enumerate(values)]
+    line = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
+    area = f"0,{h} " + line + f" {w},{h}"
+    return (f"<svg width='{w}' height='{h}' viewBox='0 0 {w} {h}' class='lg-spark'>"
+            f"<polygon points='{area}' fill='{color}' opacity='.12'/>"
+            f"<polyline points='{line}' fill='none' stroke='{color}' stroke-width='1.8' stroke-linejoin='round'/></svg>")
+
+
 def kpi_cards(items: list[dict]) -> None:
-    """Row of KPI cards. Each item: label, value, optional sub (secondary line), tone, help (tooltip)."""
+    """KPI cards. Item keys: label, value, sub, tone, help, icon (ICONS key), spark (list of numbers)."""
     cards = []
     for it in items:
-        a, bg, fg = TONES.get(it.get("tone", "blue"), TONES["blue"])
+        a, bg, fg = _tone(it.get("tone", "blue"))
         sub = f"<div class='lg-kpi-sub'>{esc(it['sub'])}</div>" if it.get("sub") else ""
         tip = f" title='{esc(it['help'])}'" if it.get("help") else ""
-        cards.append(f"<div class='lg-kpi' style='border-top:3px solid {a}'{tip}>"
-                     f"<div class='lg-kpi-label'>{esc(it['label'])}</div>"
-                     f"<div class='lg-kpi-value'>{esc(it['value'])}</div>{sub}</div>")
-    st.markdown(f"<div class='lg-kpis' style='grid-template-columns:repeat({len(items)},1fr)'>{''.join(cards)}</div>",
-                unsafe_allow_html=True)
+        ico = (f"<span class='lg-kpi-icon' style='background:{bg};color:{fg}'>{icon(it['icon'], 16)}</span>"
+               if it.get("icon") else "")
+        spark = sparkline(it.get("spark") or [], a)
+        cards.append(f"<div class='lg-kpi'{tip}><div class='lg-kpi-top'><span class='lg-kpi-label'>{esc(it['label'])}"
+                     f"</span>{ico}</div><div class='lg-kpi-row'><div><div class='lg-kpi-value'>{esc(it['value'])}"
+                     f"</div>{sub}</div>{spark}</div></div>")
+    st.markdown(f"<div class='lg-kpis' style='grid-template-columns:repeat({len(items)},minmax(0,1fr))'>"
+                f"{''.join(cards)}</div>", unsafe_allow_html=True)
 
 
 def banner(level: str, headline: str, detail: str) -> None:
     tone = {"critical": "red", "warning": "amber", "ok": "green", "idle": "gray"}.get(level, "gray")
-    a, bg, fg = TONES[tone]
-    st.markdown(f"<div class='lg-banner' style='background:{bg};border-left:4px solid {a}'>"
-                f"<span class='lg-dot' style='background:{a}'></span>"
+    a, bg, fg = _tone(tone)
+    ico = {"critical": "alert", "warning": "alert", "ok": "shield", "idle": "camera"}.get(level, "shield")
+    st.markdown(f"<div class='lg-banner' style='background:{bg};border-color:{a}55'>"
+                f"<span style='color:{a};display:flex'>{icon(ico, 20)}</span>"
                 f"<b style='color:{fg}'>{esc(headline)}</b><span class='lg-banner-detail'>{esc(detail)}</span></div>",
                 unsafe_allow_html=True)
 
@@ -90,7 +179,8 @@ def live_video(url: str | None, height: int | None = None) -> bool:
     if not url:
         return False
     st.markdown(f"<div class='lg-video'><img src='{esc(url)}' alt='Live camera'"
-                + (f" style='max-height:{height}px'" if height else "") + "/></div>", unsafe_allow_html=True)
+                + (f" style='max-height:{height}px;object-fit:contain'" if height else "") + "/></div>",
+                unsafe_allow_html=True)
     return True
 
 
@@ -107,58 +197,73 @@ def page_header(title: str, subtitle: str | None = None) -> None:
                 f"</span></div></div>", unsafe_allow_html=True)
 
 
-APP_CSS = """
+def app_css() -> str:
+    dark = is_dark()
+    v = {
+        "card": "#111a2e" if dark else "#ffffff",
+        "border": "#1f2b44" if dark else "#e5e9f0",
+        "text": "#e6ebf5" if dark else "#0f172a",
+        "muted": "#93a1b8" if dark else "#64748b",
+        "row": "#c3ccdb" if dark else "#475569",
+        "shadow": "0 1px 2px rgba(0,0,0,.3)" if dark else "0 1px 2px rgba(15,23,42,.04), 0 6px 16px rgba(15,23,42,.05)",
+        "event_border": "#1a2540" if dark else "#eef2f7",
+    }
+    return """
 <style>
-  .block-container { padding-top: 1.4rem; padding-bottom: 3rem; max-width: 1560px; }
-  h1, h2, h3 { letter-spacing: -.015em; }
-  /* header */
+  :root { --lg-card:%(card)s; --lg-border:%(border)s; --lg-text:%(text)s; --lg-muted:%(muted)s;
+          --lg-row:%(row)s; --lg-shadow:%(shadow)s; --lg-event-border:%(event_border)s; }
+  .block-container { padding-top: 1.3rem; padding-bottom: 3rem; max-width: 1600px; }
+  h1, h2, h3, h4 { letter-spacing: -.015em; }
   .lg-header { display:flex; justify-content:space-between; align-items:flex-end; gap:1rem;
-               padding-bottom:.9rem; margin-bottom:1.1rem; border-bottom:1px solid #e2e8f0; }
-  .lg-title { font-size:1.65rem !important; font-weight:650 !important; margin:0 !important; padding:0 !important; }
-  .lg-sub { color:#64748b; font-size:.92rem; margin-top:.15rem; }
-  .lg-header-right { display:flex; align-items:center; gap:.5rem; white-space:nowrap; }
-  .lg-time { color:#64748b; font-size:.85rem; margin-left:.35rem; }
-  /* chips */
-  .lg-chip { display:inline-block; padding:.12rem .55rem; border-radius:999px; font-size:.78rem; font-weight:600;
-             border:1px solid; line-height:1.4; }
-  /* kpi cards */
-  .lg-kpis { display:grid; gap:.9rem; margin:.2rem 0 1.1rem 0; }
-  .lg-kpi { background:#fff; border:1px solid #e2e8f0; border-radius:12px; padding:.85rem 1rem .8rem;
-            box-shadow:0 1px 2px rgba(15,23,42,.04), 0 4px 12px rgba(15,23,42,.04); }
-  .lg-kpi-label { color:#64748b; font-size:.74rem; font-weight:600; text-transform:uppercase; letter-spacing:.06em; }
-  .lg-kpi-value { color:#0f172a; font-size:1.6rem; font-weight:650; margin-top:.15rem; line-height:1.2; }
-  .lg-kpi-sub { color:#64748b; font-size:.8rem; margin-top:.15rem; }
-  /* banner */
-  .lg-banner { display:flex; align-items:center; gap:.6rem; padding:.8rem 1rem; border-radius:10px;
-               margin-bottom:1rem; font-size:.95rem; }
-  .lg-banner-detail { color:#334155; }
-  .lg-dot { width:.6rem; height:.6rem; border-radius:50%; flex:none; }
-  /* live video */
-  .lg-video { background:#0b1324; border-radius:12px; overflow:hidden; display:flex; justify-content:center;
-              box-shadow:0 4px 16px rgba(15,23,42,.12); }
-  .lg-video img { width:100%; height:auto; display:block; }
-  /* bordered containers and metrics as cards */
+               padding-bottom:.8rem; margin-bottom:1rem; border-bottom:1px solid var(--lg-border); }
+  .lg-title { font-size:1.6rem !important; font-weight:650 !important; margin:0 !important; padding:0 !important;
+              color:var(--lg-text) !important; }
+  .lg-sub { color:var(--lg-muted); font-size:.9rem; margin-top:.15rem; }
+  .lg-header-right { display:flex; align-items:center; gap:.45rem; white-space:nowrap; }
+  .lg-time { color:var(--lg-muted); font-size:.84rem; margin-left:.35rem; font-variant-numeric:tabular-nums; }
+  .lg-chip { display:inline-block; padding:.1rem .55rem; border-radius:999px; font-size:.76rem; font-weight:600;
+             border:1px solid; line-height:1.45; white-space:nowrap; }
+  .lg-kpis { display:grid; gap:.85rem; margin:.15rem 0 1.1rem 0; }
+  .lg-kpi { background:var(--lg-card); border:1px solid var(--lg-border); border-radius:12px;
+            padding:.8rem .95rem .75rem; box-shadow:var(--lg-shadow); min-width:0; }
+  .lg-kpi-top { display:flex; justify-content:space-between; align-items:center; }
+  .lg-kpi-label { color:var(--lg-muted); font-size:.72rem; font-weight:600; text-transform:uppercase;
+                  letter-spacing:.06em; }
+  .lg-kpi-icon { width:28px; height:28px; border-radius:8px; display:flex; align-items:center; justify-content:center; }
+  .lg-kpi-row { display:flex; justify-content:space-between; align-items:flex-end; gap:.4rem; margin-top:.2rem; }
+  .lg-kpi-value { color:var(--lg-text); font-size:1.55rem; font-weight:650; line-height:1.2;
+                  font-variant-numeric:tabular-nums; }
+  .lg-kpi-sub { color:var(--lg-muted); font-size:.78rem; margin-top:.1rem; }
+  .lg-spark { flex:none; }
+  .lg-banner { display:flex; align-items:center; gap:.6rem; padding:.75rem 1rem; border-radius:10px;
+               margin-bottom:1rem; font-size:.94rem; border:1px solid; }
+  .lg-banner-detail { color:var(--lg-row); }
+  .lg-video { background:#070c18; border-radius:12px; overflow:hidden; display:flex; justify-content:center;
+              align-items:center; box-shadow:0 4px 16px rgba(2,6,23,.18); }
+  .lg-video img { width:100%%; height:auto; display:block; }
   [data-testid="stVerticalBlockBorderWrapper"]:has(> div > [data-testid="stVerticalBlock"]) {
-      background:#fff; box-shadow:0 1px 2px rgba(15,23,42,.04), 0 4px 12px rgba(15,23,42,.04); }
-  [data-testid="stMetric"] { background:#fff; }
-  [data-testid="stMetricValue"] { font-weight:650; }
-  [data-testid="stMetricLabel"] p { font-size:.74rem; text-transform:uppercase; letter-spacing:.06em; color:#64748b; }
-  /* sidebar navigation */
+      background:var(--lg-card); box-shadow:var(--lg-shadow); }
+  [data-testid="stMetric"] { background:var(--lg-card); }
+  [data-testid="stMetricValue"] { font-weight:650; font-variant-numeric:tabular-nums; }
+  [data-testid="stMetricLabel"] p { font-size:.72rem; text-transform:uppercase; letter-spacing:.06em;
+                                    color:var(--lg-muted); }
   [data-testid="stSidebarNav"] a { border-radius:8px; margin:1px 0; }
   [data-testid="stSidebarNav"] a[aria-current="page"] { background:#1e3a8a !important; }
-  [data-testid="stSidebarNavSeparator"] { border-color:#1e293b; }
-  /* person and event cards */
-  .lg-person { background:#fff; border:1px solid #e2e8f0; border-radius:12px; padding:.75rem .9rem; margin-bottom:.6rem; }
+  .lg-person { background:var(--lg-card); border:1px solid var(--lg-border); border-radius:12px;
+               padding:.75rem .9rem; margin-bottom:.6rem; box-shadow:var(--lg-shadow); }
   .lg-person-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:.35rem; }
-  .lg-person-id { font-weight:650; font-size:1rem; }
-  .lg-row { color:#475569; font-size:.84rem; margin-top:.25rem; }
-  .lg-row b { color:#0f172a; font-weight:600; }
-  .lg-event { display:flex; gap:.7rem; padding:.55rem .2rem; border-bottom:1px solid #eef2f7; font-size:.88rem; }
+  .lg-person-id { font-weight:650; font-size:1rem; color:var(--lg-text); }
+  .lg-row { color:var(--lg-row); font-size:.84rem; margin-top:.25rem; }
+  .lg-row b { color:var(--lg-text); font-weight:600; }
+  .lg-event { display:flex; gap:.7rem; padding:.55rem .2rem; border-bottom:1px solid var(--lg-event-border);
+              font-size:.87rem; color:var(--lg-row); }
   .lg-event:last-child { border-bottom:none; }
-  .lg-event-time { color:#64748b; width:4.6rem; flex:none; font-variant-numeric:tabular-nums; }
-  .lg-muted { color:#64748b; }
+  .lg-event-time { color:var(--lg-muted); width:4.6rem; flex:none; font-variant-numeric:tabular-nums; }
+  .lg-panel { background:var(--lg-card); border:1px solid var(--lg-border); border-radius:12px;
+              padding:.35rem .85rem; box-shadow:var(--lg-shadow); }
+  .lg-muted { color:var(--lg-muted); }
 </style>
-"""
+""" % v
 
 
 # Definitions shown as tooltips and in the "How figures are calculated" panels.
@@ -254,6 +359,7 @@ JOBS = {
     "recorder_service": "record_service.py",
     "benchmark": "benchmark_fps.py",
     "notify": "notify_service.py",
+    "watchdog": "watchdog.py",
 }
 
 
@@ -354,8 +460,12 @@ def monitor_running(camera_id: str) -> bool:
 
 
 def start_monitor(camera_id: str, record: bool = True) -> None:
+    write_desired(DESIRED, camera_id, True)  # the watchdog keeps it running from now on
     start_job(f"monitor_{camera_id}", [str(ROOT / "main.py"), "--no-show", "--camera", camera_id]
               + ([] if record else ["--no-record"]))
+    audit("camera_started", camera_id)
+    if not job_running("watchdog"):
+        start_job("watchdog", [str(ROOT / "tools" / "watchdog.py")])
     if (cfg().get("notifications") or {}).get("enabled") and not job_running("notify"):
         start_notifier()
 
@@ -381,6 +491,8 @@ def stop_notifier() -> None:
 
 def stop_monitor(camera_id: str, wait_s: float = 20.0) -> None:
     """Stop through the flag file (session saved cleanly), then terminate if it does not exit."""
+    write_desired(DESIRED, camera_id, False)  # first, so the watchdog does not restart it
+    audit("camera_stopped", camera_id)
     pid = monitor_pid(camera_id)
     if pid is None:
         return

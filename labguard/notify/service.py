@@ -63,6 +63,7 @@ class Recipient:
     telegram_chat_id: str = ""
     webhook_url: str = ""
     daily_summary: bool = False
+    system_alerts: bool = False   # camera offline, automatic restarts, low disk, hot GPU
     enabled: bool = True
 
     @property
@@ -178,6 +179,21 @@ class NotificationService:
                 subject, body = format_message(ev, tier, self.camera_names, self.zone_names, self.app_url, unreviewed)
                 sent += self._deliver(ev["id"], r, tier, subject, body)
         sent += self._daily_summary(now)
+        sent += self._system_events()
+        return sent
+
+    def _system_events(self) -> int:
+        """Warnings from the watchdog go to recipients who opted in to system alerts."""
+        sent = 0
+        targets = [r for r in self.recipients if r.enabled and r.system_alerts]
+        for ev in reversed(self.store.system_events(since=self.since_ts, unnotified=True)):
+            if ev["severity"] in ("warning", "critical"):
+                subject = f"[LabGuard] System {ev['severity'].upper()}: {ev['kind'].replace('_', ' ')}"
+                body = (f"{ev['message']}\n\nTime: {datetime.fromtimestamp(ev['ts']):%H:%M:%S %a %d %b %Y}"
+                        f"\nSystem status: {self.app_url.rstrip('/')}/cameras")
+                for r in targets:
+                    sent += self._deliver(-(10**9 + ev["id"]), r, 1, subject, body)
+            self.store.mark_system_event_notified(ev["id"])
         return sent
 
     def _daily_summary(self, now: float) -> int:

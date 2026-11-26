@@ -4,7 +4,8 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from common import GLOSSARY, cameras, cfg, date_filter, level_badge, page_header, store, zone_names
+from common import (GLOSSARY, ROOT, allowed, audit, cameras, cfg, chip, current_user, date_filter, esc,
+                    level_badge, page_header, store, zone_names)
 from labguard.reasoning.rules import RULE_REGISTRY
 from labguard.reports import analytics as an
 
@@ -24,13 +25,15 @@ with f3:
 with f4:
     zone = st.selectbox("Zone", [""] + list(zn), format_func=lambda z: zn.get(z, "All zones"))
 with f5:
-    review = st.selectbox("Review", ["All", "Needs review", "Reviewed"])
+    review = st.selectbox("Review", ["All", "Needs review", "Reviewed", "False alarms"])
 with f6:
     cam_filter = st.selectbox("Camera", [""] + list(cam_names), format_func=lambda i: cam_names.get(i, "All cameras"))
 
 rows = store().events(start.timestamp(), end.timestamp(), types or None, levels or None, zone_id=zone or None,
-                      reviewed={"All": None, "Needs review": False, "Reviewed": True}[review],
+                      reviewed={"All": None, "Needs review": False, "Reviewed": True, "False alarms": True}[review],
                       camera_id=cam_filter or None)
+if review == "False alarms":
+    rows = [x for x in rows if x.get("verdict") == "false_alarm"]
 df = an.events_frame(rows)
 
 # ------------------------------------------------------------------ counts
@@ -51,7 +54,9 @@ view = pd.DataFrame({
         lambda i: cam_names.get(i or "cam1", i or "-")),
     "Zone": df["zone_ids"].fillna("").map(lambda s: ", ".join(zn.get(z, z) for z in s.split(",") if z) or "-"),
     "Level": df["peak_level"].astype(str), "Risk": df["peak_score"], "Duration (s)": df["duration_s"],
-    "Status": df["status"].str.capitalize(), "Reviewed": df["reviewed_ts"].notna(),
+    "Status": df["status"].str.capitalize(),
+    "Verdict": (df["verdict"] if "verdict" in df else pd.Series([None] * len(df))).map(
+        {"confirmed": "Confirmed", "false_alarm": "Not a violation"}).fillna("To review"),
 })
 sel = st.dataframe(view, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
                    height=min(420, 38 + 35 * len(view)),
@@ -116,16 +121,45 @@ if samples:
     st.caption("Detection confidence during the incident")
     st.line_chart(sm, x="seconds", y="confidence", height=160)
 
-# ------------------------------------------------------------------ review
+# ------------------------------------------------------------------ review and verdict
+def save_false_alarm_evidence(row) -> None:
+    """Copy the snapshot of a false alarm into data/feedback for the next retraining round."""
+    import shutil
+
+    snap = row["snapshot_path"]
+    if isinstance(snap, str) and Path(snap).exists():
+        dest = ROOT / "data" / "feedback" / "false_alarms" / str(row["rule_id"])
+        dest.mkdir(parents=True, exist_ok=True)
+        shutil.copy(snap, dest / f"incident{int(row['id'])}_{Path(snap).name}")
+
+
 with st.container(border=True):
+    st.markdown("**Review**")
     if pd.notna(r["reviewed_ts"]):
-        st.markdown(f":green-badge[Reviewed] {fmt_ts(r['reviewed_ts'])}" +
-                    (f" - {r['review_note']}" if isinstance(r["review_note"], str) else ""))
-        if st.button("Reopen review", icon=":material/undo:"):
+        verdict = r.get("verdict") if "verdict" in r else None
+        v_chip = (chip("Not a violation", "gray") if verdict == "false_alarm"
+                  else chip("Confirmed violation", "green"))
+        by = f" by {esc(r['reviewed_by'])}" if isinstance(r.get("reviewed_by"), str) else ""
+        st.markdown(f"{v_chip} &nbsp; <span class='lg-muted'>{fmt_ts(r['reviewed_ts'])}{by}</span>"
+                    + (f"<div class='lg-row'>{esc(r['review_note'])}</div>" if isinstance(r["review_note"], str) else ""),
+                    unsafe_allow_html=True)
+        if allowed("review") and st.button("Reopen review", icon=":material/undo:"):
             store().set_review(int(r["id"]), reviewed=False)
+            audit("review_reopened", f"incident {int(r['id'])}")
             st.rerun()
+    elif not allowed("review"):
+        st.caption("Not reviewed yet. Operators and administrators can review incidents.")
     else:
-        note = st.text_input("Review note (optional)", placeholder="e.g. Spoke to the student; goggles issued")
-        if st.button("Mark as reviewed", icon=":material/task_alt:", type="primary"):
-            store().set_review(int(r["id"]), note)
+        st.caption("Confirm real violations, and mark detection mistakes as 'Not a violation'. Mistakes are saved "
+                   "for retraining and give the false-alarm rate on the Analytics page.")
+        note = st.text_input("Note (optional)", placeholder="e.g. Spoke to the student; goggles issued")
+        b1, b2, _ = st.columns([1, 1, 2])
+        if b1.button("Confirm violation", icon=":material/task_alt:", type="primary", width="stretch"):
+            store().set_review(int(r["id"]), note, verdict="confirmed", reviewer=current_user().get("username"))
+            audit("incident_confirmed", f"incident {int(r['id'])} {r['label']}")
+            st.rerun()
+        if b2.button("Not a violation", icon=":material/block:", width="stretch"):
+            store().set_review(int(r["id"]), note, verdict="false_alarm", reviewer=current_user().get("username"))
+            save_false_alarm_evidence(r)
+            audit("incident_false_alarm", f"incident {int(r['id'])} {r['label']}")
             st.rerun()

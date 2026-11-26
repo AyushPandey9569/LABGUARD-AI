@@ -4,11 +4,12 @@ import cv2
 import pandas as pd
 import streamlit as st
 
-from common import ROOT, camera_busy_reason, cameras, cfg, page_header
+from common import audit, require, ROOT, camera_busy_reason, cameras, cfg, page_header
 from labguard.config import LOCAL_OVERRIDES, load_local_overrides, save_local_overrides
 from labguard.reasoning.rules import RULE_REGISTRY
 
 page_header("Settings", "Changes are saved for this computer and apply the next time monitoring starts.")
+require("configure")
 c = cfg()
 
 # ------------------------------------------------------------------ camera detection
@@ -137,6 +138,7 @@ if saved:
                               "t_confirm_s": float(r["confirm after (s)"])} for r in edited.to_dict("records")},
     })
     save_local_overrides(local)
+    audit("settings_changed", f"{len(new_cams)} camera(s)")
     st.success("Saved. Restart monitoring for the changes to take effect.")
 
 if LOCAL_OVERRIDES.exists():

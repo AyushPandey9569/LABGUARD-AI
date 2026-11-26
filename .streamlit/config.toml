@@ -1,19 +1,30 @@
+# LabGuard AI theme. Light and dark are both defined; switch in the app menu (top right ... > Settings > Theme).
+# Dark suits control rooms and wall screens; light suits offices and printed screenshots.
 [theme]
-base = "light"
-primaryColor = "#2563eb"
-backgroundColor = "#f3f5f9"
-secondaryBackgroundColor = "#ffffff"
-textColor = "#0f172a"
 font = "'Segoe UI Variable Text', 'Segoe UI', Inter, system-ui, sans-serif"
 headingFont = "'Segoe UI Variable Display', 'Segoe UI', Inter, system-ui, sans-serif"
 baseFontSize = 15
 baseRadius = "10px"
 buttonRadius = "8px"
-borderColor = "#e2e8f0"
-dataframeBorderColor = "#e2e8f0"
 showWidgetBorder = true
 showSidebarBorder = false
-chartCategoricalColors = ["#2563eb", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6", "#06b6d4", "#ec4899", "#84cc16", "#64748b"]
+chartCategoricalColors = ["#3b82f6", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6", "#06b6d4", "#ec4899", "#84cc16", "#64748b"]
+
+[theme.light]
+primaryColor = "#2563eb"
+backgroundColor = "#f3f5f9"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#0f172a"
+borderColor = "#e5e9f0"
+dataframeBorderColor = "#e5e9f0"
+
+[theme.dark]
+primaryColor = "#3b82f6"
+backgroundColor = "#0a1120"
+secondaryBackgroundColor = "#111a2e"
+textColor = "#e6ebf5"
+borderColor = "#1f2b44"
+dataframeBorderColor = "#1f2b44"
 
 [theme.sidebar]
 backgroundColor = "#0b1324"

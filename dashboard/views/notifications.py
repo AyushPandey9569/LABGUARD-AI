@@ -3,13 +3,14 @@ from datetime import datetime
 import pandas as pd
 import streamlit as st
 
-from common import (banner, cameras, cfg, chip, job_running, kpi_cards, page_header, start_notifier, stop_notifier,
+from common import (audit, require, banner, cameras, cfg, chip, job_running, kpi_cards, page_header, start_notifier, stop_notifier,
                     store, zone_names)
 from labguard.config import load_local_overrides, save_local_overrides
 from labguard.notify.channels import build_channels, secret, set_secret
 from labguard.notify.service import NotificationService, Recipient
 
 page_header("Notifications", "Who is told about incidents, how, and when unreviewed incidents escalate.")
+require("configure")
 
 c = cfg()
 settings = c.get("notifications") or {}
@@ -25,6 +26,7 @@ def save(update: dict) -> None:
     local = load_local_overrides()
     local["notifications"] = {**(local.get("notifications") or {}), **update}
     save_local_overrides(local)
+    audit("notifications_changed", ", ".join(sorted(update)))
 
 
 # ------------------------------------------------------------------ status

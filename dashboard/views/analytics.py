@@ -48,7 +48,7 @@ def delta(cur, old, unit="", digits=0):
 rate = k["total"] / k["person_hours"] if k["person_hours"] else None
 rate_prev = kp["total"] / kp["person_hours"] if kp["person_hours"] else None
 
-tabs = st.tabs(["Summary", "Trends", "Violations", "Zones", "Sessions"])
+tabs = st.tabs(["Summary", "Trends", "Violations", "Zones", "Sessions", "Detection quality"])
 
 # ------------------------------------------------------------------ summary
 with tabs[0]:
@@ -176,6 +176,20 @@ with tabs[4]:
         st.dataframe(ss.sort_values("Started", ascending=False), hide_index=True, width="stretch", column_config={
             "Started": st.column_config.DatetimeColumn(format="YYYY-MM-DD HH:mm")})
         st.caption("Per person-hour = incidents / (people in view x hours monitored).")
+
+with tabs[5]:
+    q = an.review_quality(df)
+    if q.empty or q["Reviewed"].sum() == 0:
+        st.info("No reviewed incidents in this period yet. Confirm or reject incidents on the Incidents page to "
+                "measure how accurate each rule is in your lab.", icon=":material/fact_check:")
+    else:
+        tot_r, tot_f = int(q["Reviewed"].sum()), int(q["False alarms"].sum())
+        st.markdown(f"**{tot_r}** incidents reviewed; **{tot_f}** were not real violations "
+                    f"(measured precision **{100 * (tot_r - tot_f) / tot_r:.0f}%**).")
+        st.dataframe(q, hide_index=True, width="stretch", column_config={
+            "Precision %": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%.0f%%")})
+        st.caption("Precision = confirmed / reviewed. False-alarm snapshots are saved in data/feedback/false_alarms "
+                   "for the next model retraining.")
 
 with st.expander("How these figures are calculated", icon=":material/help:"):
     for term, text in GLOSSARY.items():

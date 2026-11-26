@@ -2,7 +2,7 @@ import time
 
 import streamlit as st
 
-from common import (camera_busy_reason, camera_status, cameras, chip, esc, live, live_video, monitor_running,
+from common import (allowed, camera_busy_reason, camera_status, cameras, chip, esc, live, live_video, monitor_running,
                     page_header, start_monitor, stop_monitor, tail, LOGS)
 
 page_header("Cameras", "Live video and real-time analysis for every camera. Add cameras on the Settings page.")
@@ -13,15 +13,16 @@ running = [c for c in cams if monitor_running(c.id)]
 bar = st.columns([2, 2, 2, 4], vertical_alignment="center")
 layout = bar[0].segmented_control("Layout", ["1", "2", "3"], default="2" if len(cams) > 1 else "1",
                                   label_visibility="collapsed", format_func=lambda n: f"{n} per row")
+can_operate = allowed("operate")
 if bar[1].button("Start all", icon=":material/play_arrow:", width="stretch",
-                 disabled=len(running) == len([c for c in cams if c.enabled])):
+                 disabled=not can_operate or len(running) == len([c for c in cams if c.enabled])):
     for c in cams:
         if c.enabled and not monitor_running(c.id):
             start_monitor(c.id)
     with st.spinner("Starting cameras..."):
         time.sleep(8)
     st.rerun()
-if bar[2].button("Stop all", icon=":material/stop:", width="stretch", disabled=not running):
+if bar[2].button("Stop all", icon=":material/stop:", width="stretch", disabled=not running or not can_operate):
     with st.spinner("Stopping and saving sessions..."):
         for c in running:
             stop_monitor(c.id)
@@ -64,7 +65,8 @@ def tile(cam) -> None:
                             unsafe_allow_html=True)
             c1, c2 = st.columns(2)
             if is_running:
-                if c1.button("Stop", key=f"stop_{cam.id}", icon=":material/stop:", width="stretch"):
+                if c1.button("Stop", key=f"stop_{cam.id}", icon=":material/stop:", width="stretch",
+                             disabled=not allowed("operate")):
                     with st.spinner(f"Stopping {cam.name}..."):
                         stop_monitor(cam.id)
                     st.rerun(scope="app")

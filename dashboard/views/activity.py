@@ -27,14 +27,15 @@ def live_activity() -> None:
     started = min((s.get("started", 0) for s in alive), default=0)
     minutes = (datetime.now().timestamp() - started) / 60 if started else 0
     kpi_cards([
-        {"label": "Cameras live", "value": f"{len(alive)} / {len(selected)}", "tone": "green" if alive else "gray"},
-        {"label": "People in view", "value": len(people), "tone": "blue"},
+        {"label": "Cameras live", "value": f"{len(alive)} / {len(selected)}", "tone": "green" if alive else "gray",
+         "icon": "camera"},
+        {"label": "People in view", "value": len(people), "tone": "blue", "icon": "users"},
         {"label": "Active violations", "value": active, "tone": "red" if active else "green",
-         "sub": "right now"},
+         "sub": "right now", "icon": "alert"},
         {"label": "Incidents this session", "value": sum(s.get("session_incidents", 0) for s in alive),
-         "tone": "amber", "sub": f"over {minutes:.0f} min" if started else None},
+         "tone": "amber", "sub": f"over {minutes:.0f} min" if started else None, "icon": "inbox"},
         {"label": "Processing", "value": f"{min((s.get('fps', 0) for s in alive), default=0):.0f} FPS",
-         "tone": "blue", "sub": "slowest camera"},
+         "tone": "blue", "sub": "slowest camera", "icon": "gauge"},
     ])
     if not alive:
         st.info("No camera is live. Start monitoring on the Cameras page.", icon=":material/videocam_off:")
@@ -77,8 +78,8 @@ def live_activity() -> None:
             rows.append(f"<div class='lg-event'><span class='lg-event-time'>{datetime.fromtimestamp(e['ts']):%H:%M:%S}"
                         f"</span><span>{kind} <b>{esc(e['rule'].capitalize())}</b> - {esc(who)}"
                         f"<span class='lg-muted'>{esc(extra)} · {esc(e.get('camera', ''))}</span></span></div>")
-        st.markdown("<div style='background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:.3rem .8rem'>"
-                    + "".join(rows) + "</div>" if rows else "", unsafe_allow_html=True)
+        if rows:
+            st.markdown("<div class='lg-panel'>" + "".join(rows) + "</div>", unsafe_allow_html=True)
 
 
 live_activity()

@@ -244,6 +244,22 @@ def insights(df: pd.DataFrame, prev_df: pd.DataFrame | None = None,
     return out
 
 
+def review_quality(df: pd.DataFrame) -> pd.DataFrame:
+    """Measured precision from supervisor verdicts: of the reviewed incidents, how many were real."""
+    cols = ["Violation", "Reviewed", "Confirmed", "False alarms", "Precision %", "Not yet reviewed"]
+    if df.empty or "verdict" not in df:
+        return pd.DataFrame(columns=cols)
+    rows = []
+    for label, g in df.groupby("label"):
+        confirmed = int((g["verdict"] == "confirmed").sum())
+        false = int((g["verdict"] == "false_alarm").sum())
+        reviewed = confirmed + false
+        rows.append({"Violation": _pretty(label), "Reviewed": reviewed, "Confirmed": confirmed, "False alarms": false,
+                     "Precision %": round(100 * confirmed / reviewed, 1) if reviewed else None,
+                     "Not yet reviewed": int(g["verdict"].isna().sum())})
+    return pd.DataFrame(rows, columns=cols).sort_values("Reviewed", ascending=False).reset_index(drop=True)
+
+
 EXPORT_COLUMNS = ["id", "confirm_time", "label", "track_id", "zone_ids", "peak_level", "peak_score", "status",
                   "duration_s", "latency_s", "mean_conf", "reopen_count", "end_reason", "explanation",
                   "snapshot_path", "clip_path"]

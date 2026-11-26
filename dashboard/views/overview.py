@@ -4,7 +4,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from common import (GLOSSARY, ROOT, banner, cameras, cfg, kpi_cards, monitor_status, page_header, safety_status,
+from common import (GLOSSARY, ROOT, allowed, banner, cfg, health, kpi_cards, monitor_status, page_header, safety_status,
                     store, zone_names)
 from labguard.reports import analytics as an
 
@@ -25,6 +25,16 @@ active = m.get("active", []) if m["alive"] else []
 # ------------------------------------------------------------------ status banner
 level, headline, detail = safety_status(active, last24, m["alive"])
 banner(level, headline, detail)
+h = health()
+for issue in (h.get("issues", []) if h["fresh"] else [])[:3]:
+    banner("critical" if issue["severity"] == "critical" else "warning", "System", issue["message"])
+
+# daily series for the trend lines (oldest first)
+daily_counts = an.daily(week, week_start, now).groupby("date")["count"].sum().tolist() if not week.empty else []
+daily_crit = []
+if not week.empty:
+    crit = week[week["peak_level"].astype(str) == "CRITICAL"]
+    daily_crit = an.daily(crit, week_start, now).groupby("date")["count"].sum().tolist() if not crit.empty else []
 
 # ------------------------------------------------------------------ key figures
 rate = k["total"] / k["person_hours"] if k["person_hours"] else None
@@ -32,15 +42,18 @@ to_review = sum(1 for e in last24 if not e.get("reviewed_ts"))
 kpi_cards([
     {"label": "Cameras live", "value": f"{m['cameras_running']} / {m['cameras_total']}",
      "sub": f"{m['persons']} people in view" if m["alive"] else "not monitoring",
-     "tone": "green" if m["alive"] else "gray"},
+     "tone": "green" if m["alive"] else "gray", "icon": "camera"},
     {"label": "Active now", "value": len(active), "sub": "violations in progress",
-     "tone": "red" if active else "green", "help": "Violations currently in progress on any live camera."},
+     "tone": "red" if active else "green", "help": "Violations currently in progress on any live camera.",
+     "icon": "alert"},
     {"label": "Last 24 hours", "value": len(last24), "sub": f"{to_review} awaiting review" if last24 else "no incidents",
-     "tone": "amber" if to_review else "blue", "help": GLOSSARY["Incident"]},
+     "tone": "amber" if to_review else "blue", "help": GLOSSARY["Incident"], "icon": "inbox"},
+    {"label": "Incidents, 7 days", "value": k["total"], "sub": f"{k['critical']} critical",
+     "tone": "violet" if k["critical"] else "blue", "icon": "pulse", "spark": daily_counts,
+     "help": "Daily incidents over the last 7 days"},
     {"label": "Compliance, 7 days", "value": "-" if k["compliance_pct"] is None else f"{k['compliance_pct']:.1f}%",
-     "sub": f"{k['total']} incidents, {k['critical']} critical", "tone": "green", "help": GLOSSARY["Compliance"]},
-    {"label": "Incident rate, 7 days", "value": "-" if rate is None else f"{rate:.2f}/h",
-     "sub": "per monitored person-hour", "tone": "blue", "help": GLOSSARY["Per person-hour"]},
+     "sub": "-" if rate is None else f"{rate:.2f} incidents / person-hour", "tone": "green",
+     "help": GLOSSARY["Compliance"], "icon": "shield"},
 ])
 
 left, right = st.columns([3, 2], gap="large")
@@ -90,7 +103,7 @@ with right:
         ("views/cameras.py", ":material/videocam:", "Live monitoring", m["alive"]),
     ]
     remaining = [s for s in steps if not s[3]]
-    if remaining:
+    if remaining and allowed("configure"):  # setup links lead to admin pages
         with st.container(border=True):
             st.markdown(f"**Setup** &nbsp; {len(steps) - len(remaining)} of {len(steps)} complete")
             for page, icon_name, text, done in steps:

@@ -57,6 +57,33 @@ CREATE TABLE IF NOT EXISTS event_samples (
     confidence REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_samples_event ON event_samples(event_id);
+CREATE TABLE IF NOT EXISTS users (
+    username      TEXT PRIMARY KEY,
+    display_name  TEXT,
+    role          TEXT NOT NULL,            -- viewer | operator | admin
+    password_hash TEXT NOT NULL,
+    created_ts    REAL NOT NULL,
+    last_login_ts REAL,
+    active        INTEGER DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS audit_log (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts       REAL NOT NULL,
+    username TEXT,
+    action   TEXT NOT NULL,
+    detail   TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log(ts);
+CREATE TABLE IF NOT EXISTS system_events (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts        REAL NOT NULL,
+    camera_id TEXT,
+    kind      TEXT NOT NULL,               -- camera_offline | camera_restarted | low_fps | disk_low | gpu_hot | recovered
+    severity  TEXT NOT NULL,               -- info | warning | critical
+    message   TEXT NOT NULL,
+    notified  INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_sysev_ts ON system_events(ts);
 CREATE TABLE IF NOT EXISTS notifications (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     event_id   INTEGER NOT NULL,          -- -1 for daily summaries
@@ -95,7 +122,8 @@ class EventStore:
             c.executescript(SCHEMA)
             # Migrations for databases created by earlier versions.
             have = {r["name"] for r in c.execute("PRAGMA table_info(events)")}
-            for col, typ in (("reviewed_ts", "REAL"), ("review_note", "TEXT"), ("camera_id", "TEXT")):
+            for col, typ in (("reviewed_ts", "REAL"), ("review_note", "TEXT"), ("camera_id", "TEXT"),
+                             ("verdict", "TEXT"), ("reviewed_by", "TEXT")):
                 if col not in have:
                     c.execute(f"ALTER TABLE events ADD COLUMN {col} {typ}")
             if "camera_id" not in {r["name"] for r in c.execute("PRAGMA table_info(sessions)")}:
@@ -178,11 +206,19 @@ class EventStore:
                 (event_id, snapshot_path, clip_path, int(blurred), time.time()),
             )
 
-    def set_review(self, event_id: int, note: str = "", reviewed: bool = True) -> None:
-        """Mark an incident as reviewed by a supervisor (or undo it)."""
+    def set_review(self, event_id: int, note: str = "", reviewed: bool = True, verdict: str | None = "confirmed",
+                   reviewer: str | None = None) -> None:
+        """Mark an incident as reviewed (or undo it).
+
+        ``verdict`` is the reviewer's judgement: "confirmed" (a real violation) or "false_alarm".
+        False alarms are the feedback used to measure and improve detection accuracy.
+        """
+        if verdict not in (None, "confirmed", "false_alarm"):
+            raise ValueError(f"unknown verdict {verdict!r}")
         with self._conn() as c:
-            c.execute("UPDATE events SET reviewed_ts=?, review_note=? WHERE id=?",
-                      (time.time() if reviewed else None, (note or None) if reviewed else None, event_id))
+            c.execute("UPDATE events SET reviewed_ts=?, review_note=?, verdict=?, reviewed_by=? WHERE id=?",
+                      (time.time() if reviewed else None, (note or None) if reviewed else None,
+                       verdict if reviewed else None, reviewer if reviewed else None, event_id))
 
     # ------------------------------------------------------------------ notifications
     def was_notified(self, event_id: int, recipient: str, tier: int) -> bool:
@@ -209,6 +245,58 @@ class EventStore:
     def notifications(self, limit: int = 200) -> list[dict[str, Any]]:
         return [dict(r) for r in self._conn().execute(
             "SELECT * FROM notifications ORDER BY ts DESC LIMIT ?", (limit,)).fetchall()]
+
+    # ------------------------------------------------------------------ users and audit
+    def add_user(self, username: str, display_name: str, role: str, password_hash: str) -> None:
+        with self._conn() as c:
+            c.execute("INSERT INTO users(username, display_name, role, password_hash, created_ts) VALUES (?,?,?,?,?)",
+                      (username, display_name, role, password_hash, time.time()))
+
+    def get_user(self, username: str) -> dict[str, Any] | None:
+        row = self._conn().execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
+        return dict(row) if row else None
+
+    def users(self) -> list[dict[str, Any]]:
+        return [dict(r) for r in self._conn().execute("SELECT * FROM users ORDER BY username").fetchall()]
+
+    def update_user(self, username: str, **fields: Any) -> None:
+        allowed = {"display_name", "role", "password_hash", "last_login_ts", "active"}
+        cols = [k for k in fields if k in allowed]
+        if not cols:
+            return
+        with self._conn() as c:
+            c.execute(f"UPDATE users SET {', '.join(f'{k}=?' for k in cols)} WHERE username=?",
+                      (*[fields[k] for k in cols], username))
+
+    def audit(self, username: str | None, action: str, detail: str = "") -> None:
+        with self._conn() as c:
+            c.execute("INSERT INTO audit_log(ts, username, action, detail) VALUES (?,?,?,?)",
+                      (time.time(), username, action, detail))
+
+    def audit_log(self, limit: int = 500) -> list[dict[str, Any]]:
+        return [dict(r) for r in self._conn().execute(
+            "SELECT * FROM audit_log ORDER BY ts DESC LIMIT ?", (limit,)).fetchall()]
+
+    # ------------------------------------------------------------------ system health events
+    def add_system_event(self, kind: str, severity: str, message: str, camera_id: str | None = None) -> int:
+        with self._conn() as c:
+            cur = c.execute("INSERT INTO system_events(ts, camera_id, kind, severity, message) VALUES (?,?,?,?,?)",
+                            (time.time(), camera_id, kind, severity, message))
+            return int(cur.lastrowid)
+
+    def system_events(self, since: float | None = None, unnotified: bool = False, limit: int = 300
+                      ) -> list[dict[str, Any]]:
+        sql, args = "SELECT * FROM system_events WHERE 1=1", []
+        if since is not None:
+            sql += " AND ts >= ?"
+            args.append(since)
+        if unnotified:
+            sql += " AND notified = 0"
+        return [dict(r) for r in self._conn().execute(sql + " ORDER BY ts DESC LIMIT ?", (*args, limit)).fetchall()]
+
+    def mark_system_event_notified(self, event_id: int) -> None:
+        with self._conn() as c:
+            c.execute("UPDATE system_events SET notified=1 WHERE id=?", (event_id,))
 
     def close_dangling(self) -> int:
         """Mark events left ACTIVE by a crashed run as resolved."""

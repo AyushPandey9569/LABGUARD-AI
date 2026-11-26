@@ -5,11 +5,12 @@ import numpy as np
 import streamlit as st
 from streamlit_image_coordinates import streamlit_image_coordinates
 
-from common import ROOT, camera_busy_reason, cameras, decode, grab_camera_frame, live, live_dir, page_header
+from common import audit, require, ROOT, camera_busy_reason, cameras, decode, grab_camera_frame, live, live_dir, page_header
 from labguard.zones.zone_manager import ZONE_TYPES
 
 page_header("Zones", "Click on the image to outline an area, then save it as a zone. The running monitor picks "
             "up changes within a second. Keep the camera in the same position after drawing.")
+require("configure")
 
 cams = cameras()
 cam_names = {cm.id: cm.name for cm in cams}
@@ -118,6 +119,7 @@ with right:
             "id": zid, "name": name or zid, "type": ztype,
             "polygon": [[round(x * sx, 1), round(y * sy, 1)] for x, y in st.session_state.pts]})
         save_zones(data)
+        audit("zone_added", f"{cam.id}: {zid} {name or zid} ({ztype})")
         st.session_state.pts = []
         st.success(f"Saved {zid}")
         st.rerun()
@@ -134,5 +136,6 @@ for i, z in enumerate(list(data.get("zones", []))):
     if c2.button("Delete", key=f"del_{z['id']}"):
         data["zones"].pop(i)
         save_zones(data)
+        audit("zone_deleted", f"{cam.id}: {z['id']}")
         st.rerun()
 st.caption(f"Saved in `{zones_path.relative_to(ROOT)}`")

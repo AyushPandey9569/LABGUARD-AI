@@ -96,3 +96,11 @@ def test_overlapping_violations_of_one_person_count_once():
 
 def test_pct_change():
     assert an.pct_change(12, 10) == 20.0 and an.pct_change(5, 0) is None and an.pct_change(None, 3) is None
+
+
+def test_review_quality_precision():
+    rows = [dict(e, verdict=v) for e, v in zip(EVENTS, ["confirmed", "false_alarm", "confirmed", None])]
+    q = an.review_quality(an.events_frame(rows)).set_index("Violation")
+    assert q.loc["No goggles", "Reviewed"] == 2 and q.loc["No goggles", "Precision %"] == 50.0
+    assert q.loc["Person down", "Precision %"] == 100.0
+    assert q.loc["Restricted zone", "Not yet reviewed"] == 1 and pd.isna(q.loc["Restricted zone", "Precision %"])
